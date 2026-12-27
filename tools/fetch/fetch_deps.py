@@ -948,6 +948,130 @@ def cmd_github(args) -> int:
     return 0
 
 
+def _stacks_spec() -> dict:
+    return load_spec().get("stacks", {})
+
+
+def cmd_stacks(args) -> int:
+    """Fetch language runtimes that the VM cannot reach on its own."""
+    stacks = _stacks_spec()
+    names = [n for n in stacks if not n.startswith("_")]
+
+    if args.list:
+        Color.head("Runtimes in spec.json")
+        for name in names:
+            entry = stacks[name]
+            if name == "devtools":
+                tools = [t for t in entry if not t.startswith("_")]
+                print(f"  {name:<10} {', '.join(tools)}")
+            elif entry.get("repo"):
+                print(f"  {name:<10} {'latest':<10} {entry['repo']} "
+                      f"{entry.get('pattern', [])}")
+            else:
+                print(f"  {name:<10} {entry.get('version', '?'):<10} {entry.get('url', '')}")
+        return 0
+
+    wanted = names if args.all else args.name
+    if not wanted:
+        die("pass --name <runtime> (repeatable) or --all")
+
+    total_bytes = 0
+    failed: list[str] = []
+
+    for name in wanted:
+        if name not in stacks:
+            die(f"unknown runtime '{name}' (known: {', '.join(names)})")
+        entry = stacks[name]
+
+        if name == "devtools":
+            targets = [(tool, url) for tool, url in entry.items()
+                       if not tool.startswith("_")]
+            dest_dir = VENDOR / "stacks" / "devtools"
+        elif entry.get("repo"):
+            # GitHub release: ask the API for the exact asset names, because
+            # every project names them differently and tags move.
+            dest_dir = REPO_ROOT / entry.get("dest", f"vendor/stacks/{name}")
+            tag = entry.get("tag", "latest")
+            api_url = (f"https://api.github.com/repos/{entry['repo']}/releases/latest"
+                       if tag == "latest"
+                       else f"https://api.github.com/repos/{entry['repo']}/releases/tags/{tag}")
+            try:
+                release = json.loads(http_get(api_url))
+            except RuntimeError as exc:
+                Color.err(f"{name}: {exc}")
+                failed.append(name)
+                continue
+            print(f"  {entry['repo']} {release.get('tag_name', '?')}")
+            targets = []
+            for asset in release.get("assets", []):
+                if any(re.fullmatch(pat.replace(".", r"\.").replace("*", ".*"), asset["name"])
+                       for pat in entry.get("pattern", ["*"])):
+                    targets.append((asset["name"], asset["browser_download_url"]))
+            if not targets:
+                Color.err(f"{name}: no asset matched {entry.get('pattern')}")
+                failed.append(name)
+                continue
+        else:
+            version = entry.get("version", "")
+            url = entry.get("url", "").replace("{version}", version)
+            if not url:
+                continue
+            targets = [(url.rsplit("/", 1)[-1], url)]
+            dest_dir = REPO_ROOT / entry.get("dest", f"vendor/stacks/{name}")
+
+        Color.head(name)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for filename, url in targets:
+            dest = dest_dir / filename
+            try:
+                changed, size = download(url, dest)
+            except RuntimeError as exc:
+                Color.err(f"{filename}: {exc}")
+                failed.append(filename)
+                continue
+            total_bytes += size
+            print(f"  {'added' if changed else 'have '} {filename:<52} {human(size)}")
+            record_source(filename, url=url, sha256=sha256_file(dest), size=size,
+                          kind="stack", extra={"runtime": name})
+
+    print()
+    if failed:
+        Color.err(f"{len(failed)} item(s) failed: {', '.join(failed)}")
+        Color.info("GitHub release assets need github.com + release-assets.githubusercontent.com; "
+                   "run this on the Windows machine, not on the VM")
+        return 1
+    Color.ok(f"{human(total_bytes)} in vendor/stacks/")
+    print(textwrap.indent(
+        "On the VM:\n"
+        "  scripts/install-runtimes.sh --vendor\n"
+        "  source /opt/arena/libs/env.sh && go version", "  "))
+    return 0
+
+
+def cmd_url(args) -> int:
+    """Download arbitrary URLs (anything not covered by the other commands)."""
+    out = Path(args.out) if args.out else VENDOR / "stacks" / "manual"
+    out.mkdir(parents=True, exist_ok=True)
+    Color.head(f"Direct downloads -> {out}")
+    failed = []
+    for url in args.urls:
+        filename = args.name or url.rsplit("/", 1)[-1].split("?")[0] or "download.bin"
+        dest = out / filename
+        try:
+            changed, size = download(url, dest)
+        except RuntimeError as exc:
+            Color.err(f"{filename}: {exc}")
+            failed.append(filename)
+            continue
+        print(f"  {'added' if changed else 'have '} {filename:<52} {human(size)}")
+        record_source(filename, url=url, sha256=sha256_file(dest), size=size,
+                      kind=args.kind, extra={"manual": True})
+    if failed:
+        return 1
+    Color.ok(f"{len(args.urls)} URL(s) in {out}")
+    return 0
+
+
 def cmd_bundle(args) -> int:
     out_dir = Path(args.out) if args.out else REPO_ROOT / "dist"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1259,6 +1383,20 @@ def main(argv: list[str] | None = None) -> int:
                    help="glob for asset names, repeatable (default: all)")
     p.add_argument("--out", default="")
     p.set_defaults(func=cmd_github)
+
+    p = sub.add_parser("stacks", help="download language runtimes the VM cannot reach")
+    p.add_argument("--name", action="append", default=[],
+                   help="runtime from spec.json: go, jdk, dotnet, php, debug, devtools")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--list", action="store_true")
+    p.set_defaults(func=cmd_stacks)
+
+    p = sub.add_parser("url", help="download arbitrary URLs into vendor/stacks/manual")
+    p.add_argument("urls", nargs="+")
+    p.add_argument("--name", default="", help="output filename (single URL only)")
+    p.add_argument("--out", default="", help="output directory")
+    p.add_argument("--kind", default="manual", help="provenance label")
+    p.set_defaults(func=cmd_url)
 
     p = sub.add_parser("bundle", help="zip vendor/ for upload to the VM")
     p.add_argument("--out", default="")

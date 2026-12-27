@@ -21,7 +21,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --only)  ONLY="$2"; shift 2 ;;
         --keep)  KEEP=1; shift ;;
-        --list)  printf 'c\ncpp\ncmake\npython\nnode\nx11\npdfium\nrust\ndisplay\n'; exit 0 ;;
+        --list)  printf 'c\ncpp\ncmake\npython\nnode\nx11\npdfium\nrust\ncargo\ncrates\ngl\ngo\nbun\ndeno\nnodetools\nbrowser\nzig\ndisplay\n'; exit 0 ;;
         --build-dir) BUILD="$2"; LOG="$BUILD/verify.log"; shift 2 ;;
         -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
         *) die "unknown argument: $1" ;;
@@ -298,6 +298,115 @@ if want gl; then
         fi
     else
         fail gl "compilation failed (see $LOG)"
+    fi
+fi
+
+
+# --- Go ---------------------------------------------------------------------
+if want go; then
+    GO_BIN="$(command -v go 2>/dev/null || echo "$ARENA_PREFIX/stacks/go/bin/go")"
+    if [ ! -x "$GO_BIN" ]; then
+        skip go "no Go toolchain (scripts/install-runtimes.sh --pypi go)"
+    else
+        # The module cache must be writable; the check itself stays offline.
+        export GOPATH="${GOPATH:-$BUILD/go}" GOCACHE="${GOCACHE:-$BUILD/go-cache}"
+        export GOFLAGS="${GOFLAGS:--mod=mod}" GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+        if run_logged "$GO_BIN" build -o "$BUILD/hello_go" "$EXAMPLES/go/hello.go"; then
+            if out="$("$BUILD/hello_go" 2>&1)"; then
+                printf '        %s  [%s]\n' "$out" "$("$GO_BIN" version)"
+                pass go "compile + run (modules: GOPROXY=direct, see docs/stack.md)"
+            else
+                fail go "$out"
+            fi
+        else
+            fail go "build failed (see $LOG)"
+        fi
+    fi
+fi
+
+# --- Bun --------------------------------------------------------------------
+if want bun; then
+    BUN_BIN="$(command -v bun 2>/dev/null || echo "$ARENA_NODE_DIR/node_modules/.bin/bun")"
+    if [ ! -x "$BUN_BIN" ]; then
+        skip bun "bun not installed (scripts/install-node-tools.sh --profile runtime)"
+    elif run_logged "$BUN_BIN" run "$EXAMPLES/ts/hello.ts"; then
+        printf '        %s  [bun %s]\n' "$("$BUN_BIN" run "$EXAMPLES/ts/hello.ts" 2>&1 | head -n1)" "$("$BUN_BIN" --version)"
+        pass bun "TypeScript executed directly"
+    else
+        fail bun "see $LOG"
+    fi
+fi
+
+# --- Deno -------------------------------------------------------------------
+if want deno; then
+    DENO_BIN="$(command -v deno 2>/dev/null || echo "$ARENA_NODE_DIR/node_modules/.bin/deno")"
+    if [ ! -x "$DENO_BIN" ]; then
+        skip deno "deno not installed (scripts/install-node-tools.sh --profile runtime)"
+    elif run_logged "$DENO_BIN" run --allow-read "$EXAMPLES/ts/hello.ts"; then
+        printf '        %s  [%s]\n' "$("$DENO_BIN" run --allow-read "$EXAMPLES/ts/hello.ts" 2>&1 | head -n1)" "$("$DENO_BIN" --version | head -n1)"
+        pass deno "TypeScript executed directly"
+    else
+        fail deno "see $LOG"
+    fi
+fi
+
+# --- Node/TS tooling --------------------------------------------------------
+if want nodetools; then
+    ESBUILD_BIN="$(command -v esbuild 2>/dev/null || echo "$ARENA_NODE_DIR/node_modules/.bin/esbuild")"
+    TSC_BIN="$(command -v tsc 2>/dev/null || echo "$ARENA_NODE_DIR/node_modules/.bin/tsc")"
+    if [ ! -x "$ESBUILD_BIN" ] && [ ! -x "$TSC_BIN" ]; then
+        skip nodetools "esbuild/tsc not installed (scripts/install-node-tools.sh)"
+    else
+        ok_all=1
+        if [ -x "$ESBUILD_BIN" ]; then
+            run_logged "$ESBUILD_BIN" "$EXAMPLES/ts/hello.ts" --bundle --outfile="$BUILD/hello.js" \
+                || ok_all=0
+        fi
+        if [ -x "$TSC_BIN" ]; then
+            run_logged "$TSC_BIN" --noEmit --allowJs "$EXAMPLES/ts/hello.ts" || ok_all=0
+        fi
+        if [ "$ok_all" = "1" ]; then
+            printf '        esbuild %s, tsc %s\n' \
+                "$([ -x "$ESBUILD_BIN" ] && "$ESBUILD_BIN" --version || echo -)" \
+                "$([ -x "$TSC_BIN" ] && "$TSC_BIN" --version | tr -d '\n' || echo -)"
+            pass nodetools "TypeScript bundle + type check"
+        else
+            fail nodetools "see $LOG"
+        fi
+    fi
+fi
+
+# --- Headless browser (visual checks) --------------------------------------
+if want browser; then
+    CLI="$ARENA_BROWSER_DIR/cli.mjs"
+    if [ ! -f "$CLI" ]; then
+        skip browser "not installed (scripts/install-browser.sh)"
+    else
+        shot="$BUILD/browser.png"
+        pdf="$BUILD/browser.pdf"
+        if run_logged "$REPO_ROOT/scripts/browser.sh" check "$EXAMPLES/browser/dashboard.html" \
+                --out "$shot" --width 1200 --height 700 --no-animations \
+                --expect-text "Build dashboard" --expect-selector "#chart" \
+                --fail-on-console-error; then
+            if run_logged "$REPO_ROOT/scripts/browser.sh" pdf "$EXAMPLES/browser/dashboard.html" \
+                    --out "$pdf"; then
+                version="$("$REPO_ROOT/scripts/browser.sh" version 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin)["browser"])' 2>/dev/null || echo chromium)"
+                printf '        %s  [%s]\n' \
+                    "$(python3 - <<PY
+import struct, zlib, pathlib
+p = pathlib.Path("$shot")
+data = p.read_bytes()
+print(f"{p.name}: {len(data)} bytes, " + ("PNG" if data[:8] == b'\x89PNG\r\n\x1a\n' else "not a PNG"))
+PY
+)" "$version"
+                printf '        %s\n' "pdf: $(stat -c%s "$pdf" 2>/dev/null || echo 0) bytes"
+                pass browser "screenshot + assertions + PDF + console errors"
+            else
+                fail browser "PDF rendering failed (see $LOG)"
+            fi
+        else
+            fail browser "check failed (see $LOG)"
+        fi
     fi
 fi
 

@@ -61,8 +61,10 @@ arena.ai file panel, `scp`, a GitHub release asset, a gist…).
 | `debs --profile NAME` | Resolves a package set **with the full dependency closure** (Debian version comparison, `Provides`, alternatives) and downloads the `.deb` files into `vendor/deb/bookworm/amd64/`. |
 | `debs --add pkg --add pkg2` | Same, for explicit package names instead of a profile (repeatable). |
 | `rust` | Downloads the Rust toolchain: `--source pypi` (the `arena-rust-toolchain` wheels, recommended) or the official `static.rust-lang.org` tarballs (`rustc`, `cargo`, `rust-std`, `clippy`, `rustfmt`). |
+| `stacks --name go --name jdk` | Language runtimes the VM cannot reach: `go`, `jdk`, `dotnet`, `php`, `devtools` (jq, rg, fzf, gh, yq). Resolves GitHub releases through the API, so the exact asset names always match. |
+| `url <https://…>` | Any other file (Node headers, an odd tarball). `--name`/`--out`/`--kind` control the result. |
 | `crates --lock Cargo.lock` | Parses `Cargo.lock`, downloads every `.crate` into `vendor/crates/`, verifies SHA-256 against the lockfile. Sources: `crates.io` when reachable, `Ulyanique/arena.crates` otherwise. |
-| `github --repo owner/name --pattern '*.zip'` | Downloads release assets (useful for prebuilt binaries: `gdb`, `strace`, `ninja`…). |
+| `github --repo owner/name --pattern '*.zip'` | Downloads release assets (useful for prebuilt binaries). Note: release assets are **blocked on the VM**, so this is a Windows-only capability. |
 | `verify` | Re-checks every file recorded in `manifest/sources.json` against its SHA-256. |
 | `bundle` | Packs everything for the trip to the VM. |
 | `selftest` | 13 self-checks of the resolver and the parsers. Run it after editing the script. |
@@ -150,6 +152,30 @@ The PyPI route is preferred: `pypi.org` is reachable from the VM as well, which
 means `scripts/install-rust.sh --source pypi --download` works **without any
 upload at all**. See [docs/rust.md](../../docs/rust.md) for the two bugs in the
 upstream wheel installer and how `tools/rust_toolchain.py` avoids them.
+
+### 4.2b Language runtimes the VM cannot reach
+
+```powershell
+py -3 tools\fetch\fetch_deps.py stacks --list
+py -3 tools\fetch\fetch_deps.py stacks --name go          # go.dev tarball
+py -3 tools\fetch\fetch_deps.py stacks --name jdk         # Temurin 21 (adoptium release)
+py -3 tools\fetch\fetch_deps.py stacks --name php         # prebuilt PHP for Debian 12
+py -3 tools\fetch\fetch_deps.py stacks --name devtools    # jq, rg, fzf, gh, yq
+py -3 tools\fetch\fetch_deps.py stacks --all
+py -3 tools\fetch\fetch_deps.py url https://nodejs.org/dist/v22.22.3/node-v22.22.3-headers.tar.gz
+```
+
+Version pins live in the `stacks` section of `spec.json`; entries are either
+`{url, version}` (a direct download) or `{repo, tag, pattern}` (a GitHub release,
+resolved through `api.github.com` so the asset name is never guessed).
+
+On the VM: `scripts/install-runtimes.sh --vendor` unpacks them into
+`/opt/arena/libs/stacks/` and links the binaries. `.tar.zst` archives (the PHP
+build) are decompressed with `tools/zstd_decompress.py` — no `zstd` binary needed.
+
+> Note: the VM already gets **Go from PyPI** (`go-bin`) and a **JRE from PyPI**
+> (`jdk4py`); `stacks --name go/jdk` is for pinning a different version or for
+> getting `javac`. See [../../docs/stack.md](../../docs/stack.md).
 
 ### 4.3 Crate dependencies for a project
 

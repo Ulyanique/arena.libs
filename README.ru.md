@@ -10,7 +10,14 @@ $ ./scripts/doctor.sh              # что эта VM умеет прямо се
 $ ./scripts/verify.sh              # собрать и запустить все smoke-тесты (13 проверок)
 ```
 
-Закрытая зависимость? Скачайте её на Windows и принесите на VM:
+Одна команда для всего, что VM может скачать сама (PyPI + npm):
+
+```console
+$ sudo scripts/provision-online.sh   # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
+$ scripts/verify.sh                  # 18 проверок: сборка, запуск, рендер, скриншот
+```
+
+Закрытая зависимость (GTK3, JDK, .NET, PHP, gdb, статические утилиты)? Скачайте её на Windows и принесите на VM:
 
 ```powershell
 py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui   # цепочка -dev для C++ GUI
@@ -31,8 +38,10 @@ VM arena.ai — это Debian 12 с урезанным базовым образ
 |------|-----------|-----------|
 | `pypi.org`, `files.pythonhosted.org` | доступен | `pip install` работает |
 | `registry.npmjs.org` | доступен | `npm install` работает |
-| `github.com`, `codeload.github.com`, `api.github.com` | доступен | `git clone`, релизы — работают |
+| `github.com`, `codeload.github.com`, `api.github.com` | доступен | `git clone`, API, codeload-тарболлы |
+| `release-assets.githubusercontent.com` | **заблокирован** | ассеты GitHub-релизов скачать нельзя — только на Windows |
 | `raw.githubusercontent.com` | **заблокирован** | используйте API `api.github.com` (см. `tools/arena_crates.py`) |
+| `go.dev`, `nodejs.org`, `builds.dotnet.microsoft.com` | **заблокированы** | Go берём из PyPI (`go-bin`), остальное — бандлом |
 | `deb.debian.org` | **заблокирован** | `apt-get install` мёртв: нет ни заголовочных файлов, ни X-сервера |
 | `static.crates.io` | **заблокирован** | cargo не может скачать крейты |
 | `proxy.golang.org` | **заблокирован** | go modules недоступны |
@@ -54,6 +63,9 @@ VM arena.ai — это Debian 12 с урезанным базовым образ
 | Системы сборки | **CMake 3.31.12** (`cmake`, `ctest`, `cpack`), GNU Make 4.3, `pkg-config` (алиас на `pkgconf`) | Ninja и Meson доставляются из PyPI, см. §4.5 |
 | Скриптовые языки | Python 3.11 (+pip → PyPI), Node 22 (+npm), Perl 5.36 | `tkinter` отсутствует |
 | Rust | **rustc 1.97.0 + `libstd` + cargo + clippy + rustfmt + LLVM-инструменты + std для wasm32**, офлайн-сборка крейтов | из wheel-пакетов `arena-rust-toolchain`; см. [docs/rust.md](docs/rust.md) |
+| Go | **go 1.27.5**, сборка модулей через `GOPROXY=direct` (git) | PyPI `go-bin`; точная версия — `fetch_deps.py stacks --name go` |
+| Bun / Deno / TS | **bun 1.5.0**, **deno 2.9.10**, tsc 7.1, esbuild 0.28, @swc/core, sharp | из npm: `install-node-tools.sh --profile full` |
+| Браузер | **Chromium 158** (`@sparticuz/chromium`) + puppeteer-core 26 | скриншоты, PDF, текст DOM, WebGL (SwiftShader), проверка ошибок консоли → [docs/stack.md](docs/stack.md#36-browser-based-visual-checks) |
 | Zig / Java | через wheel-пакеты PyPI: `ziglang` 0.17 (в т.ч. `zig cc`), `jdk4py` 25 (только JRE) | `scripts/install-pytools.sh --profile zig|java` |
 | Виртуальный дисплей | `Xvfb` 21.1.7, `xauth`, `xvfb-run` **и** два статических `Xvfb` без зависимостей | `display.sh --xvfb auto|system|static-glx|static-noglx` |
 | OpenGL | Mesa 22.3.6 **llvmpipe**, GL 4.5 (compatibility), GLX | только программный рендеринг; проверено `examples/gl/gl_info.c` |
@@ -68,13 +80,18 @@ VM arena.ai — это Debian 12 с урезанным базовым образ
 Проверяется командой `scripts/verify.sh` на чистой VM:
 
 ```
-PASS c      PASS cpp      PASS cmake   PASS python  PASS node
-PASS x11    PASS pdfium   PASS rust    PASS cargo   PASS crates
-PASS gl     PASS zig      PASS display
-13 passed, 0 failed, 0 skipped
+PASS c    PASS cpp     PASS cmake  PASS python  PASS node    PASS x11
+PASS pdfium PASS rust  PASS cargo  PASS crates  PASS gl      PASS go
+PASS bun  PASS deno    PASS nodetools PASS browser PASS zig   PASS display
+18 passed, 0 failed, 0 skipped
 ```
 
-![Smoke-тест X11 на Xvfb](docs/assets/x11-smoke.png)
+Нативный GUI на Xvfb (X11 + OpenGL 4.5 llvmpipe) и веб-страница, отрендеренная
+headless-браузером — оба скриншота сделаны внутри VM:
+
+| X11 + OpenGL | Headless Chromium |
+|---|---|
+| ![Smoke-тест X11](docs/assets/x11-smoke.png) | ![Визуальная проверка браузером](docs/assets/browser-smoke.png) |
 
 ## 3. Структура
 
@@ -84,21 +101,27 @@ arena.libs/
 │   ├── deb/bookworm/amd64/      103 .deb (66 МБ) — замена apt
 │   ├── toolchains/              cmake, pdfium, 2 статических Xvfb, rustc 1.97.0
 │   │   └── rust-pypi/           опционально: 4 колеса arena-rust-toolchain (283 МБ)
-│   └── crates/                  архивы .crate для офлайн-сборки cargo
+│   ├── crates/                  архивы .crate для офлайн-сборки cargo
+│   └── stacks/                  принесённые рантаймы (Go, JDK, .NET, PHP, jq/rg/fzf/gh)
 ├── manifest/                    SHA256SUMS, packages.tsv, toolchains.tsv,
 │                                INVENTORY.md, missing-packages.txt,
 │                                base-image-packages.txt, sources.json
 ├── scripts/                     bootstrap, install-debs, install-toolchains,
 │                                install-rust, install-crates, install-xvfb-static,
+│                                install-browser, install-node-tools, install-runtimes,
+│                                provision-online, browser,
 │                                install-pytools (PyPI), display, run-in-display,
 │                                screenshot, doctor, verify, audit-deps,
 │                                xvfb-gl-stub, gen-manifest, env, fetch-vendor
 ├── tools/                       vendor-audit.py, rust_toolchain.py, crates_vendor.py,
-│                                arena_crates.py, fetch/fetch_deps.py + spec.json
-├── examples/                    C, C++, CMake, Python, Node, X11, PDFium, Rust, OpenGL
+│                                arena_crates.py, zstd_decompress.py,
+│                                browser/cli.mjs, fetch/fetch_deps.py + spec.json
+├── examples/                    C, C++, CMake, Python, Node, TS, Go, X11, PDFium, Rust, OpenGL
 │   ├── rust-offline/            cargo-проект, собираемый через --locked --offline
-│   └── ci/github-actions.yml    готовый CI (нужен scope `workflows`)
-└── docs/                        инвентарь, Rust, дисплей, офлайн-рецепты, пробелы
+│   └── browser/, go/, ts/       примеры для smoke-проверок
+├── .github/workflows-updates/   ci.yml — скопировать в .github/workflows/ci.yml
+├── AGENTS.md                    одна страница для агента, которому дали только ссылку
+└── docs/                        покрытие стека, инвентарь, Rust, дисплей, рецепты
 ```
 
 ## 4. Использование
@@ -128,6 +151,24 @@ eval "$(./scripts/display.sh env)"              # или подключитьс�
 ./scripts/run-in-display.sh --screenshot /tmp/app.png -- ./my-gui-app --selftest
 ```
 
+### 4.2b Браузер: скриншоты и визуальные проверки веб-страниц
+
+X-дисплей не нужен вообще: Chromium рендерит сам, а пакет приносит свои NSS-библиотеки.
+
+```bash
+sudo scripts/install-browser.sh                     # Chromium 158 + puppeteer-core
+
+scripts/browser.sh screenshot https://localhost:3000 --out /tmp/shot.png --width 1440
+scripts/browser.sh check dist/index.html --out /tmp/shot.png \
+    --expect-text "Sign in" --expect-selector "#app" --fail-on-console-error
+scripts/browser.sh pdf report.html --out /tmp/report.pdf
+cat page.html | scripts/browser.sh screenshot - --out /tmp/shot.png --no-animations
+```
+
+`check` — это и есть проверка: код возврата 1, если нет ожидаемого текста или
+селектора либо если страница пишет в консоль ошибку. WebGL работает через
+SwiftShader, поэтому canvas/three.js тоже рендерятся.
+
 ### 4.3 Сборка
 
 ```bash
@@ -147,6 +188,14 @@ gcc examples/pdfium/pdf_pages.c -I"$PDFIUM_ROOT/include" \
 rustc -O examples/rust/hello.rs -o /tmp/hello_rs && /tmp/hello_rs
 scripts/install-crates.sh examples/rust-offline
 cd examples/rust-offline && cargo run --locked --offline
+
+# Go (модули тянутся через git)
+go mod init example.com/app && go build ./... && go test ./...
+
+# TypeScript, бандлинг, альтернативные рантаймы
+npx tsc --noEmit
+npx esbuild src/app.ts --bundle --outfile=dist/app.js
+bun run src/app.ts && deno run --allow-read src/app.ts
 
 # OpenGL на виртуальном дисплее (llvmpipe, GL 4.5)
 ./scripts/display.sh start --xvfb static-glx
@@ -183,6 +232,12 @@ PyPI доступен с VM, поэтому многие «apt-only» инстр
 ## 5. Как добавить пакет
 
 VM не может качать пакеты — ваша машина может. Два способа.
+
+### 5.0 С самой VM (всё, что доступно из PyPI/npm/GitHub)
+
+```bash
+sudo scripts/provision-online.sh          # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
+```
 
 ### 5.1 С Windows (рекомендуется: сам считает замыкание зависимостей)
 
@@ -236,8 +291,9 @@ git pull && ./scripts/install-debs.sh --strict && ./scripts/verify.sh
    прогоном `fetch_deps.py debs --profile cpp-gui`;
 2. **отладчик**: нет `gdb`/`lldb`/`valgrind`/`strace`; есть `addr2line`,
    `readelf`, `objdump`, LLVM-инструменты, санитайзеры, core dumps;
-3. **языки**: нет Go (модули закрыты, тулчейна нет), нет полного JDK (`jdk4py` —
-   только JRE), нет .NET/Ruby/PHP/Lua/Haskell. Zig — через PyPI;
+3. **языки**: Go, Bun, Deno, Zig работают из PyPI/npm; пока нет полного JDK
+   (`jdk4py` — только JRE), .NET, Ruby, Lua, Haskell и PHP — всё это требует
+   `fetch_deps.py stacks` + бандл;
 4. **Rust**: нет `rustdoc` (значит нет `cargo doc`), нет бинарника
    `rust-analyzer`, кросс-таргеты только `x86_64-unknown-linux-gnu` и
    `wasm32-unknown-unknown`.
@@ -246,6 +302,8 @@ git pull && ./scripts/install-debs.sh --strict && ./scripts/verify.sh
 
 | Документ | Содержание |
 |----------|------------|
+| [AGENTS.md](AGENTS.md) | **одна страница, которую дают агенту вместе со ссылкой на репозиторий** |
+| [docs/stack.md](docs/stack.md) | **матрица покрытия стека** и рецепт на каждую экосистему |
 | [docs/inventory.md](docs/inventory.md) | **что работает, а что заблокировано на arena.ai** — с замерами |
 | [docs/architecture.md](docs/architecture.md) | как всё устроено, поток провижининга, контракт путей |
 | [docs/rust.md](docs/rust.md) | тулчейн Rust, офлайн-крейты, подводные камни |
@@ -255,6 +313,7 @@ git pull && ./scripts/install-debs.sh --strict && ./scripts/verify.sh
 | [docs/troubleshooting.md](docs/troubleshooting.md) | таблица «симптом → причина → лечение» |
 | [docs/roadmap.md](docs/roadmap.md) | предложения по улучшению с приоритетами |
 | [tools/fetch/README.md](tools/fetch/README.md) | загрузчик для Windows: команды, профили, сценарии |
+| [.github/workflows-updates/ci.yml](.github/workflows-updates/ci.yml) | CI (скопировать в `.github/workflows/ci.yml`) |
 
 ## Лицензия
 

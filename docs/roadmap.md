@@ -77,10 +77,13 @@ backtrace extraction.
 
 ### 4. CI that mirrors the VM
 
-**Now:** nothing prevents a broken `vendor/` from being committed.
+**Now:** the pipeline exists at `.github/workflows-updates/ci.yml` but is not
+active, because the GitHub App that pushes here cannot write to
+`.github/workflows/`.
 
 **Done when:** a GitHub Actions workflow runs, inside `debian:12`. The pipeline
-is already written and tested by hand — copy `examples/ci/github-actions.yml` to
+is already written — copy `.github/workflows-updates/ci.yml` (the App that pushes
+here cannot write to `.github/workflows/`) to
 `.github/workflows/ci.yml` (that step needs a token with `workflows` permission):
 
 ```yaml

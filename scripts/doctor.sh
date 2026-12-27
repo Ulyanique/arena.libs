@@ -117,6 +117,31 @@ for t in go javac java dotnet ruby php lua zig ghc ocaml swiftc kotlinc; do
     if have "$t"; then chip "$t" "$($t --version 2>&1 | head -n1)" "ok"; else chip "$t" "-" "MISSING"; fi
 done
 
+# --- JS/TS toolchain --------------------------------------------------------
+if [ -d "$ARENA_NODE_DIR/node_modules/.bin" ]; then
+    for tool in bun deno esbuild tsc; do
+        if [ -x "$ARENA_NODE_DIR/node_modules/.bin/$tool" ]; then
+            chip "$tool" "$("$ARENA_NODE_DIR/node_modules/.bin/$tool" --version 2>&1 | head -n1)" "ok"
+        else
+            chip "$tool" "-" "MISSING (scripts/install-node-tools.sh)"
+        fi
+    done
+else
+    chip "node tools" "-" "MISSING (scripts/install-node-tools.sh --profile full)"
+fi
+
+# --- headless browser -------------------------------------------------------
+if [ -f "$ARENA_BROWSER_DIR/cli.mjs" ] && [ -d "$ARENA_BROWSER_DIR/node_modules/@sparticuz/chromium" ]; then
+    if [ -x "$ARENA_BROWSER_DIR/al2023/lib/libnss3.so" ] || [ -f "$ARENA_BROWSER_DIR/al2023/lib/libnss3.so" ]; then
+        chip chromium "vendored (npm)" "ok, visual checks available"; CAP[browser]=ok
+    else
+        chip chromium "installed" "missing AL2023 libs (re-run install-browser.sh)"; CAP[browser]=partial
+    fi
+else
+    chip chromium "-" "MISSING (scripts/install-browser.sh)"
+    CAP[browser]=no
+fi
+
 # --- virtual display --------------------------------------------------------
 head1 "Virtual display and GUI stack"
 if have Xvfb; then
@@ -216,6 +241,9 @@ probe() {
 for entry in "pypi:https://pypi.org/simple/" "npm:https://registry.npmjs.org/" \
              "github:https://github.com/" "crates.io:https://static.crates.io/" \
              "golang proxy:https://proxy.golang.org/" "rustup:https://sh.rustup.rs/" \
+             "github releases:https://release-assets.githubusercontent.com/" \
+             "go.dev:https://go.dev/dl/" "nodejs.org:https://nodejs.org/dist/" \
+             "dotnet CDN:https://builds.dotnet.microsoft.com/" \
              "debian apt:http://deb.debian.org/debian/"; do
     name="${entry%%:*}"; url="${entry#*:}"
     if probe "$url"; then chip "$name" "$url" "reachable"; else chip "$name" "$url" "BLOCKED"; fi
@@ -235,11 +263,13 @@ verdict() { # verdict <name> <state: ok|partial|no> <hint>
 verdict "compile C"           "${CAP[build_c]:-no}"
 verdict "compile C++"         "${CAP[build_cpp]:-no}"
 verdict "CMake projects"      "${CAP[build_cmake]:-no}" "$([ "${CAP[build_cmake]:-no}" = no ] && echo 'run scripts/install-toolchains.sh')"
+verdict "compile Go"          "$(have go && echo ok || echo no)" "$(have go || echo 'scripts/install-runtimes.sh --pypi go')"
 verdict "compile Rust"        "${CAP[build_rust]:-no}"  "$([ "${CAP[build_rust]:-no}" = partial ] && echo 'libstd missing: only no_std works')"
 verdict "run Python"          "$(have python3 && echo ok || echo no)"
 verdict "run Node.js"         "$(have node && echo ok || echo no)"
 verdict "virtual X display"   "${CAP[display]:-no}" "$([ "${CAP[display]:-no}" = partial ] && echo '2D only')"
 verdict "OpenGL rendering"    "${CAP[opengl]:-no}"  "$([ "${CAP[opengl]:-no}" = no ] && echo 'install the GL/mesa .deb set')"
+verdict "web visual checks"   "${CAP[browser]:-no}" "$([ "${CAP[browser]:-no}" != ok ] && echo 'scripts/install-browser.sh')"
 verdict "screenshots"         "${CAP[screenshots]:-no}"
 verdict "debug with gdb"      "${CAP[debugger]:-no}"
 
@@ -257,7 +287,7 @@ print(json.dumps({
     "prefix": "$ARENA_PREFIX",
     "capabilities": {"build_c": "${CAP[build_c]:-no}", "build_cpp": "${CAP[build_cpp]:-no}",
                      "build_cmake": "${CAP[build_cmake]:-no}", "build_rust": "${CAP[build_rust]:-no}",
-                     "opengl": "${CAP[opengl]:-no}",
+                     "opengl": "${CAP[opengl]:-no}", "browser": "${CAP[browser]:-no}",
                      "display": "${CAP[display]:-no}", "screenshots": "${CAP[screenshots]:-no}",
                      "debugger": "${CAP[debugger]:-no}"},
 }, indent=2))

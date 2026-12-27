@@ -10,7 +10,14 @@ $ ./scripts/doctor.sh              # what can this VM do right now?
 $ ./scripts/verify.sh              # build + run every smoke test (13 checks)
 ```
 
-Blocked dependency? Fetch it on Windows, carry it over:
+One command for everything the VM itself can reach (PyPI + npm):
+
+```console
+$ sudo scripts/provision-online.sh   # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
+$ scripts/verify.sh                  # 18 checks: build, run, render, screenshot
+```
+
+Blocked dependency (GTK3, JDK, .NET, PHP, gdb, static CLIs)? Fetch it on Windows, carry it over:
 
 ```powershell
 py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui   # C++ GUI dev chain
@@ -52,7 +59,10 @@ normal user with `sudo`.
 | Build systems | **CMake 3.31.12** (`cmake`, `ctest`, `cpack`), GNU Make 4.3, `pkg-config` (aliased to `pkgconf` 1.8.1) | Ninja/Meson come from PyPI, see §4.6 |
 | Scripting | Python 3.11 (+pip → PyPI), Node 22 (+npm → npm registry), Perl 5.36 | no `tkinter` |
 | Rust | **rustc 1.97.0 + `libstd` + cargo + clippy + rustfmt + LLVM tools + wasm32 std**, offline crate builds | from the `arena-rust-toolchain` PyPI wheels; see [docs/rust.md](docs/rust.md) |
-| Zig / Java | via PyPI wheels: `ziglang` 0.17 (also `zig cc`), `jdk4py` 25 (JRE only) | `scripts/install-pytools.sh --profile zig` / `--profile java` |
+| Go | **go 1.27.5**, module builds via `GOPROXY=direct` (git) | PyPI `go-bin`; pinned versions via `fetch_deps.py stacks --name go` |
+| Bun / Deno / TS | **bun 1.5.0**, **deno 2.9.10**, tsc 7.1, esbuild 0.28, @swc/core, sharp | from the npm registry; `scripts/install-node-tools.sh --profile full` |
+| Headless browser | **Chromium 158** (`@sparticuz/chromium`) + puppeteer-core 26 | screenshots, PDF, DOM text, WebGL (SwiftShader), console-error gates → [docs/stack.md](docs/stack.md#36-browser-based-visual-checks) |
+| Zig / Java | via PyPI wheels: `ziglang` 0.17 (also `zig cc`), `jdk4py` 25 (JRE only, no `javac`) | `scripts/install-pytools.sh --profile zig` / `install-runtimes.sh --pypi all` |
 | Virtual display | `Xvfb` 21.1.7, `xauth`, `xvfb-run` **and** two dependency-free static `Xvfb` builds | `display.sh --xvfb auto|system|static-glx|static-noglx` |
 | OpenGL | Mesa 22.3.6 **llvmpipe**, GL 4.5 compatibility, GLX | software rendering only; verified with `examples/gl/gl_info.c` |
 | X11 development | `libX11`, `libxcb`, `libXext`, `libXrender`, `libXaw`, `libXt`, `libxkbcommon` headers + libs | enough for hand-written Xlib/Xaw applications |
@@ -66,13 +76,18 @@ normal user with `sudo`.
 Verified end-to-end by `scripts/verify.sh` on a fresh VM:
 
 ```
-PASS c      PASS cpp      PASS cmake   PASS python  PASS node
-PASS x11    PASS pdfium   PASS rust    PASS cargo   PASS crates
-PASS gl     PASS zig      PASS display
-13 passed, 0 failed, 0 skipped
+PASS c    PASS cpp     PASS cmake  PASS python  PASS node    PASS x11
+PASS pdfium PASS rust  PASS cargo  PASS crates  PASS gl      PASS go
+PASS bun  PASS deno    PASS nodetools PASS browser PASS zig   PASS display
+18 passed, 0 failed, 0 skipped
 ```
 
-![X11 smoke test rendering on Xvfb](docs/assets/x11-smoke.png)
+Native GUI on Xvfb (X11 + OpenGL 4.5 llvmpipe) and a web page rendered by the
+headless browser — both produced inside the VM:
+
+| X11 + OpenGL | Headless Chromium |
+|---|---|
+| ![X11 smoke test](docs/assets/x11-smoke.png) | ![Browser visual check](docs/assets/browser-smoke.png) |
 
 ## 3. Layout
 
@@ -82,7 +97,8 @@ arena.libs/
 │   ├── deb/bookworm/amd64/      103 .deb files (66 MB) - the offline apt replacement
 │   ├── toolchains/              cmake, pdfium, static Xvfb x2, rustc 1.97.0
 │   │   └── rust-pypi/           optionally: the 4 arena-rust-toolchain wheels (283 MB)
-│   └── crates/                  .crate archives for offline cargo builds
+│   ├── crates/                  .crate archives for offline cargo builds
+│   └── stacks/                  carried-in runtimes (Go, JDK, .NET, PHP, jq/rg/fzf/gh)
 ├── manifest/
 │   ├── SHA256SUMS               checksums of every vendored byte
 │   ├── packages.tsv             package/version/size/sha256/depends inventory
@@ -98,6 +114,11 @@ arena.libs/
 │   ├── install-rust.sh          Rust toolchain (pypi wheels or sealed tarballs)
 │   ├── install-crates.sh        offline crate vendoring for a project
 │   ├── install-xvfb-static.sh   dependency-free X servers
+│   ├── install-browser.sh       headless Chromium for visual checks
+│   ├── install-node-tools.sh    bun / deno / esbuild / tsc / sharp from npm
+│   ├── install-runtimes.sh      Go / JRE / uv from PyPI, runtimes from vendor/stacks
+│   ├── provision-online.sh      one command: everything reachable from the VM
+│   ├── browser.sh               screenshot / pdf / check / text via Chromium
 │   ├── display.sh               start|stop|status a virtual display
 │   ├── run-in-display.sh        run a command in a throw-away display
 │   ├── screenshot.sh            capture the display to PNG
@@ -114,12 +135,17 @@ arena.libs/
 │   ├── rust_toolchain.py        install Rust from the split PyPI wheels, no zstd binary
 │   ├── crates_vendor.py         .crate archives -> cargo `vendor/` + checksums
 │   ├── arena_crates.py          fetch crates from arena.crates over api.github.com
+│   ├── zstd_decompress.py       .tar.zst without a zstd binary (ctypes)
+│   ├── browser/cli.mjs          the browser CLI (screenshot/pdf/check/text)
 │   └── fetch/fetch_deps.py      Windows-friendly fetcher (debs, rust, crates, bundle)
 │       └── spec.json            every version pin and package profile
-├── examples/                    C, C++, CMake, Python, Node, X11, PDFium, Rust, OpenGL
+├── examples/                    C, C++, CMake, Python, Node, TS, Go, X11, PDFium, Rust, OpenGL
 │   ├── rust-offline/            cargo project built with --locked --offline
-│   └── ci/github-actions.yml    ready-to-enable CI pipeline (needs `workflows` scope)
-└── docs/                        inventory, Rust, virtual display, recipes, gaps
+│   ├── browser/dashboard.html   page used by the browser smoke test
+│   └── go/, ts/                 Go and TypeScript samples
+├── .github/workflows-updates/   ci.yml — copy to .github/workflows/ci.yml
+├── AGENTS.md                    one page for an agent that only has the URL
+└── docs/                        stack coverage, inventory, Rust, display, recipes
 ```
 
 ## 4. Usage
@@ -166,6 +192,26 @@ For one-shot runs (auto start, auto teardown, screenshot, exit code preserved):
 Details, gotchas (no window manager, DPI, fonts, the GL stub) are in
 [docs/virtual-display.md](docs/virtual-display.md).
 
+### 4.2b Headless browser: web screenshots and visual checks
+
+No X display is involved — Chromium renders on its own, and the package ships its
+own NSS libraries, so nothing has to be installed system-wide.
+
+```bash
+sudo scripts/install-browser.sh                     # Chromium 158 + puppeteer-core
+
+scripts/browser.sh screenshot https://localhost:3000 --out /tmp/shot.png --width 1440
+scripts/browser.sh check dist/index.html --out /tmp/shot.png \
+    --expect-text "Sign in" --expect-selector "#app" --fail-on-console-error
+scripts/browser.sh pdf report.html --out /tmp/report.pdf
+cat page.html | scripts/browser.sh screenshot - --out /tmp/shot.png --no-animations
+scripts/browser.sh text https://example.com          # DOM text, no pixels
+```
+
+`check` is the interesting one: it fails (exit 1) when the text or selector is
+missing or when the page logs a console error — a real UI assertion, not just a
+picture. WebGL works through SwiftShader, so canvas/three.js pages render too.
+
 ### 4.3 Building things
 
 ```bash
@@ -193,6 +239,14 @@ node --version && npm install --no-audit --no-fund some-package
 rustc -O examples/rust/hello.rs -o /tmp/hello_rs && /tmp/hello_rs
 scripts/install-crates.sh examples/rust-offline
 cd examples/rust-offline && cargo run --locked --offline
+
+# Go (modules resolve through git)
+go mod init example.com/app && go build ./... && go test ./...
+
+# TypeScript / bundling / alternative runtimes
+npx tsc --noEmit
+npx esbuild src/app.ts --bundle --outfile=dist/app.js
+bun run src/app.ts && deno run --allow-read src/app.ts
 
 # OpenGL on the virtual display (llvmpipe, GL 4.5)
 ./scripts/display.sh start --xvfb static-glx
@@ -255,6 +309,12 @@ honest state of this repository, itemised in
 
 The VM cannot fetch packages; your machine can. Two ways to do it.
 
+### 5.0 From the VM itself (works for PyPI/npm/GitHub-only pieces)
+
+```bash
+sudo scripts/provision-online.sh          # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
+```
+
 ### 5.1 From Windows (recommended, handles dependency closures)
 
 ```powershell
@@ -263,6 +323,8 @@ py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui    # 40+ packages, full c
 py -3 tools\fetch\fetch_deps.py debs --add libpq-dev --add libsqlite3-dev
 py -3 tools\fetch\fetch_deps.py rust --source pypi --version 1.97.0
 py -3 tools\fetch\fetch_deps.py crates --lock C:\src\app\Cargo.lock
+py -3 tools\fetch\fetch_deps.py stacks --all              # Go, JDK, .NET, PHP, jq/rg/fzf/gh
+py -3 tools\fetch\fetch_deps.py url https://nodejs.org/dist/.../node-...-headers.tar.gz
 py -3 tools\fetch\fetch_deps.py bundle                    # -> dist/*.zip + .sha256
 ```
 
@@ -314,8 +376,9 @@ See [docs/inventory.md](docs/inventory.md) for the measured state and
   `fetch_deps.py debs --profile cpp-gui` run fixes it.
 - **Debuggers**: no `gdb`/`lldb`/`valgrind`/`strace`. `addr2line`, `readelf`,
   `objdump`, `llvm-tools` and coredumps work.
-- **Languages**: no Go (modules blocked, no toolchain), no full JDK (`jdk4py` is
-  a JRE), no .NET/Ruby/PHP/Lua/Haskell toolchain. Zig works via PyPI.
+- **Languages**: Go, Bun, Deno, Zig all work from PyPI/npm; still missing are a
+  full JDK (`jdk4py` is a JRE), .NET, Ruby, Lua, Haskell and PHP — all need
+  `fetch_deps.py stacks` + a bundle.
 - **Rust**: no `rustdoc` (no `cargo doc`), no `rust-analyzer` binary, no
   cross-targets beyond `x86_64-unknown-linux-gnu` and `wasm32-unknown-unknown`.
 
@@ -323,6 +386,8 @@ See [docs/inventory.md](docs/inventory.md) for the measured state and
 
 | Document | Contents |
 |----------|----------|
+| [AGENTS.md](AGENTS.md) | **the one page to hand an agent together with the repo URL** |
+| [docs/stack.md](docs/stack.md) | **stack coverage matrix** and a recipe per ecosystem |
 | [docs/inventory.md](docs/inventory.md) | **what works and what is blocked on arena.ai**, measured |
 | [docs/architecture.md](docs/architecture.md) | how the pieces fit, script reference, data flow |
 | [docs/rust.md](docs/rust.md) | Rust toolchain routes, offline crates, the pitfalls |
@@ -332,6 +397,7 @@ See [docs/inventory.md](docs/inventory.md) for the measured state and
 | [docs/troubleshooting.md](docs/troubleshooting.md) | symptom → cause → fix table |
 | [docs/roadmap.md](docs/roadmap.md) | proposed improvements, prioritized |
 | [tools/fetch/README.md](tools/fetch/README.md) | the Windows fetcher: commands, profiles, workflows |
+| [.github/workflows-updates/ci.yml](.github/workflows-updates/ci.yml) | CI (copy to `.github/workflows/ci.yml`) |
 
 Русская версия: [README.ru.md](README.ru.md).
 

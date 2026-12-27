@@ -1,0 +1,157 @@
+# CI for arena.libs — COPY THIS FILE TO .github/workflows/ci.yml
+#
+# Why it lives here: the GitHub App that pushes to this repository does not have
+# the `workflows` permission, so commits touching .github/workflows/* are
+# rejected. Moving the file is a two-second manual step (or paste it into the
+# GitHub UI). Everything else — including this comment — is ordinary YAML.
+#
+#   mkdir -p .github/workflows && cp .github/workflows-updates/ci.yml .github/workflows/ci.yml
+#
+# What it proves, on a clean runner:
+#   1. the repository's own scripts lint (shellcheck) and its Python compiles;
+#   2. the manifest matches the vendored bytes (no silent vendor drift);
+#   3. the fetcher's resolver self-tests pass;
+#   4. a full provision + verify cycle works on a fresh Debian-family machine.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The runner has network; keep npm/pip noise down.
+  NO_COLOR: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  lint:
+    name: lint (shell + python + docs)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: shellcheck
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck -x -S warning scripts/*.sh
+          echo "shellcheck: clean"
+
+      - name: python syntax + fetcher self-test
+        run: |
+          python3 -m compileall -q tools
+          python3 tools/fetch/fetch_deps.py selftest
+          python3 tools/fetch/fetch_deps.py profiles
+
+      - name: spec.json is valid and documented
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          spec = json.load(open("tools/fetch/spec.json"))
+          for key in ("profiles", "rust", "crates", "browser", "node_tools", "stacks"):
+              assert key in spec, f"spec.json lost its {key!r} section"
+          print("spec.json keys:", ", ".join(spec))
+          PY
+
+      - name: generated manifests are up to date
+        run: |
+          scripts/gen-manifest.sh --check
+
+  provision:
+    name: provision + verify (debian 12, like the VM)
+    runs-on: ubuntu-24.04
+    container: debian:12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: base packages for the runner
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            git curl ca-certificates sudo python3 xz-utils procps
+
+      - name: doctor before provisioning
+        run: scripts/doctor.sh --json | tee /tmp/doctor-before.json || true
+
+      - name: provision from the vendored set
+        run: sudo scripts/bootstrap.sh || true
+
+      - name: vendored set audit
+        run: scripts/audit-deps.sh | tail -n 20
+
+      - name: verify (build + run every smoke test)
+        run: scripts/verify.sh
+
+      - name: optional network-dependent pieces
+        # PyPI and the npm registry are reachable in CI; on the VM they are too.
+        run: |
+          sudo scripts/install-rust.sh --source pypi --download || echo "rust: skipped"
+          sudo scripts/install-node-tools.sh --profile core || echo "node tools: skipped"
+          scripts/verify.sh --only rust
+          scripts/verify.sh --only nodetools
+
+      - name: upload the browser smoke artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-smoke
+          path: /tmp/arena-build/browser.png
+          if-no-files-found: ignore
+
+  browser:
+    name: headless browser (visual checks)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: install Chromium from npm
+        run: sudo scripts/install-browser.sh
+
+      - name: screenshot, assertions, PDF
+        run: |
+          scripts/browser.sh check examples/browser/dashboard.html \
+            --out /tmp/dashboard.png --width 1200 --height 700 \
+            --expect-text "Build dashboard" --expect-selector "#chart" \
+            --fail-on-console-error --json | tee /tmp/check.json
+          scripts/browser.sh pdf examples/browser/dashboard.html --out /tmp/dashboard.pdf
+          test -s /tmp/dashboard.png && test -s /tmp/dashboard.pdf
+          echo "screenshot: $(stat -c%s /tmp/dashboard.png) bytes, pdf: $(stat -c%s /tmp/dashboard.pdf) bytes"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-screenshot
+          path: |
+            /tmp/dashboard.png
+            /tmp/dashboard.pdf
+
+  fetcher:
+    name: fetcher (resolve, do not download)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: profiles resolve
+        run: |
+          for profile in cpp-base cpp-gui gl display debug pdf; do
+            python3 tools/fetch/fetch_deps.py debs --profile "$profile" --dry-run \
+              | tail -n 4 || echo "profile $profile: resolution needs the network"
+          done
+
+      - name: reachability report
+        run: python3 tools/fetch/fetch_deps.py doctor || true

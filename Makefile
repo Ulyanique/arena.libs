@@ -10,9 +10,10 @@ SHELL := /usr/bin/env bash
 S     := scripts
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap debs toolchains rust xvfb-static crates fetch-help pytools \
-        pytools-all gl-stub doctor verify audit manifest manifest-check display \
-        display-stop display-status display-gl screenshot clean
+.PHONY: help bootstrap online debs toolchains rust xvfb-static crates fetch-help \
+        pytools pytools-all browser node-tools runtimes stack-help gl-stub doctor \
+        verify audit manifest manifest-check display display-stop display-status \
+        display-gl screenshot web-shot clean
 
 help: ## show this help
 	@printf '\narena.libs targets:\n\n'
@@ -43,6 +44,25 @@ crates: ## vendor vendored .crate files into a project (PROJECT=/path, needs Car
 
 fetch-help: ## how to fetch blocked dependencies on Windows
 	@sed -n '2,80p' tools/fetch/README.md
+
+online: ## install everything reachable from the VM (PyPI + npm): Rust, browser, Go, bun/deno
+	@$(S)/provision-online.sh
+
+browser: ## headless Chromium for screenshots/PDF/visual checks (needs npm registry)
+	@$(S)/install-browser.sh
+
+node-tools: ## bun, deno, esbuild, tsc, sharp from npm
+	@$(S)/install-node-tools.sh --profile full
+
+runtimes: ## Go / JRE / uv from PyPI, plus anything in vendor/stacks
+	@$(S)/install-runtimes.sh --pypi all
+	@[ -n "$$(ls -A vendor/stacks 2>/dev/null | grep -v .gitkeep)" ] && $(S)/install-runtimes.sh --vendor || true
+
+stack-help: ## what this toolchain can build, per stack
+	@sed -n '1,120p' docs/stack.md
+
+web-shot: ## screenshot a URL: make web-shot URL=https://example.com OUT=/tmp/shot.png
+	@$(S)/browser.sh screenshot "$${URL:?set URL=https://...}" --out "$${OUT:-/tmp/arena-web.png}" --width "$${WIDTH:-1440}"
 
 pytools: ## add ninja/meson/pytest/... from PyPI (needs network)
 	@$(S)/install-pytools.sh --profile base

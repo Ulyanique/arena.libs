@@ -10,13 +10,14 @@ with the image.
 | **C++** | g++ 12.2 (base) | g++, make, CMake | ✅ C++17, most C++20 |
 | **Python** | 3.11.2 (base) + pip → PyPI | pip, venv, setuptools | ✅ full (no `tkinter`) |
 | **JavaScript / Node** | Node 22 + npm → registry | npm, ESM, TS via `npx tsc` | ✅ full |
+| **TypeScript / Bun / Deno** | tsc 7.1, esbuild 0.28, @swc/core, bun 1.5.0, deno 2.9.10 (npm) | `install-node-tools.sh --profile full` | ✅ full |
 | **Perl** | 5.36 (base) | core only, no CPAN mirror | ⚠️ core modules |
 | **Rust** | rustc 1.97.0 + cargo + clippy + rustfmt + libstd (PyPI wheels) | rustc, cargo, `--offline` builds from vendored crates | ✅ full, minus `rustdoc` |
-| **Go** | — | — | ❌ not installed, proxy blocked |
-| **Java** | JRE only (PyPI `jdk4py`) | `java`, no `javac` | ⚠️ runtime only |
-| **.NET** | — | — | ❌ no SDK |
-| **Ruby** | — | — | ❌ not installed |
-| **PHP** | — | — | ❌ not installed |
+| **Go** | go 1.27.5 (PyPI `go-bin`) | `go build/test`, modules via `GOPROXY=direct` (git) | ✅ full (`install-runtimes.sh --pypi go`) |
+| **Java** | JRE 25 (PyPI `jdk4py`) | `java`, no `javac` | ⚠️ runtime only; full JDK via `fetch_deps.py stacks --name jdk` |
+| **.NET** | — | — | ⚠️ SDK needs `fetch_deps.py stacks --name dotnet` |
+| **Ruby** | — | — | ❌ not installed (no Ruby build available from the open hosts) |
+| **PHP** | — | — | ⚠️ prebuilt PHP via `fetch_deps.py stacks --name php` |
 | **Lua** | — | — | ❌ not installed |
 | **Zig** | 0.17.1 (PyPI `ziglang`) | `zig build-exe`, `zig cc` | ✅ via `install-pytools.sh --profile zig` |
 | **Haskell** | — | — | ❌ no GHC |
@@ -86,6 +87,61 @@ The old failure mode, kept here because it is easy to hit again:
 $ rustc h.rs
 error[E0463]: can't find crate for `std`      # a compiler-only tarball
 ```
+
+## Go (installed from PyPI)
+
+```bash
+sudo scripts/install-runtimes.sh --pypi go     # go-bin -> /opt/arena/libs/runtimes/bin/go
+source /opt/arena/libs/env.sh                  # GOROOT, PATH, module settings
+go version                                     # go version go1.27.5 linux/amd64
+```
+
+The toolchain lives entirely in `$GOROOT/bin`; nothing else from `go.dev` is
+needed. Module downloads use the VCS path instead of `proxy.golang.org`:
+
+| Variable | Value | Why |
+|---|---|---|
+| `GOPROXY` | `direct` | the module proxy is blocked, but `git`/`https` to the repo is not |
+| `GOSUMDB` | `off` | `sum.golang.org` is unreachable |
+| `GOTOOLCHAIN` | `local` | otherwise Go tries to download a newer toolchain from `go.dev` |
+| `GOFLAGS` | `-mod=mod` | no `go.sum` churn in throwaway projects |
+
+All four are set by `scripts/env.sh`; `/etc/profile.d/arena-libs.sh` exports them
+for login shells. Known limits: `go mod tidy` of a module that self-hosts its
+proxy still fails, `GOPROXY=off` + `vendor/` is the offline path, and no `gopls`.
+
+## TypeScript, Bun, Deno, bundlers (installed from npm)
+
+```bash
+sudo scripts/install-node-tools.sh --profile full
+scripts/verify.sh --only nodetools --only bun --only deno
+```
+
+| Binary | Package | Version seen |
+|---|---|---|
+| `tsc` | `typescript` | 7.1.2 |
+| `esbuild` | `esbuild` | 0.28.2 |
+| `swc` | `@swc/core` | 1.x |
+| `bun` | `bun` | 1.5.0 |
+| `deno` | `deno` | 2.9.10 |
+| `sharp` | `sharp` | 0.35.6 |
+
+Profiles: `core`, `bundlers`, `runtime`, `image`, `full`. The installer merges
+the package list into `/opt/arena/libs/node/package.json` and links the binaries
+into `/usr/local/bin`; `--reset` rebuilds the directory from scratch.
+
+## Browser (headless Chromium, no X required)
+
+```bash
+sudo scripts/install-browser.sh
+scripts/browser.sh screenshot http://localhost:3000 --out shot.png
+scripts/browser.sh check page.html --expect-text "OK" --fail-on-console-error
+```
+
+Chromium comes from npm (`@sparticuz/chromium`, brotli-packed `al2023` build) and
+is driven by `puppeteer-core`. This is what makes UI work verifiable on the VM:
+screenshots, PDFs, DOM text and WebGL all work with no display, no `--no-sandbox`
+and no system NSS packages. See [stack.md](stack.md#36-browser-based-visual-checks).
 
 ## Adding a language
 

@@ -29,3 +29,9 @@ node_modules/
 examples/rust-offline/target/
 examples/rust-offline/vendor/
 examples/rust-offline/.cargo/
+
+# Runtimes carried over from a networked machine (Go, JDK, .NET, PHP, devtools).
+# The directory itself is kept so scripts can write into it without sudo.
+/vendor/stacks/*
+!/vendor/stacks/.gitkeep
+!/vendor/stacks/README.md

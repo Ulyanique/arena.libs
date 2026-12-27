@@ -8,7 +8,7 @@ table changes, and the commands tell you which row moved.
 
 ```bash
 scripts/doctor.sh                      # the whole matrix, live
-scripts/verify.sh                      # 13 build/run checks, PASS/FAIL/SKIP
+scripts/verify.sh                      # 18 build/run/render checks, PASS/FAIL/SKIP
 python3 tools/fetch/fetch_deps.py doctor   # reachability, from the fetcher's view
 python3 tools/vendor-audit.py          # is the vendored .deb set complete?
 ```
@@ -23,6 +23,10 @@ python3 tools/vendor-audit.py          # is the vendored .deb set complete?
 | `registry.npmjs.org` | **reachable** | `npm install`, `npx` work |
 | `github.com`, `codeload.github.com`, `api.github.com` | **reachable** | `git clone`, releases, `Ulyanique/arena.crates` |
 | `raw.githubusercontent.com` | **blocked** | use the `api.github.com` contents/blobs API instead (`tools/arena_crates.py --route api`) |
+| `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | **blocked** | GitHub **release assets** cannot be downloaded on the VM, even though `github.com` itself works; fetch them on Windows (`fetch_deps.py github` / `stacks` / `url`) |
+| `go.dev`, `dl.google.com`, `nodejs.org` | **blocked** | Go/Node tarballs and node-gyp headers must be carried in — except Go, which comes from PyPI (`go-bin`) |
+| `builds.dotnet.microsoft.com`, `dotnet.microsoft.com` | **blocked** | .NET SDK has to be carried in |
+| `storage.googleapis.com` (Chromium for Testing, Puppeteer downloads) | **blocked** | use `@sparticuz/chromium` from npm instead (`scripts/install-browser.sh`) |
 | `deb.debian.org`, `snapshot.debian.org`, `security.debian.org` | **blocked** | `apt-get install` and `apt-get download` are dead |
 | `static.crates.io`, `index.crates.io` | **blocked** | `cargo build` cannot fetch crates; vendor them |
 | `static.rust-lang.org`, `sh.rustup.rs` | **blocked** | no `rustup`; use the PyPI wheels or an uploaded tarball set |
@@ -37,7 +41,7 @@ this repository must be carried in from a machine that is not restricted.** The
 
 ## 2. Capabilities: what you can actually do right now
 
-From `scripts/verify.sh` (13 checks, all green at the time of writing) and
+From `scripts/verify.sh` (18 checks, all green at the time of writing) and
 `scripts/doctor.sh`.
 
 | Capability | Status | Version / evidence |
@@ -51,12 +55,18 @@ From `scripts/verify.sh` (13 checks, all green at the time of writing) and
 | Compile Rust | **yes** | rustc 1.97.0 + libstd + cargo + clippy + rustfmt (PyPI wheels) |
 | Offline `cargo build` | **yes** | vendored `.crate`s, `--locked --offline`, smoke crate build passes |
 | Virtual X display | **yes** | Xvfb 21.1.7 (packaged) **and** a dependency-free static build |
+| Headless browser | **yes** | Chromium 158 from npm (`@sparticuz/chromium`), puppeteer-core 26, WebGL via SwiftShader |
+| Web visual checks | **yes** | screenshots, PDF, DOM text, `--expect-text/--expect-selector`, console-error gate |
+| Compile Go | **yes** | go 1.27.5 from PyPI (`go-bin`); modules resolve with `GOPROXY=direct` over git |
+| Bun / Deno | **yes** | bun 1.5.0, deno 2.9.10 from npm (single-binary packages) |
+| TS toolchain | **yes** | tsc 7.1.2, esbuild 0.28, @swc/core, vite/rollup, sharp (libvips) |
 | Screenshots | **yes** | ImageMagick `import`/`convert` |
 | OpenGL rendering | **yes** | Mesa 22.3.6 llvmpipe, GL 4.5 compatibility, GLX on both servers |
 | PDF rendering | **yes** | PDFium 152.0.7947.0 |
 | Non-Latin UI text | **partial** | `xfonts-base` is not vendored; use TTF/`libfreetype` capable toolkits |
-| Run Go | **no** | no toolchain, modules blocked, `goproxy` blocked |
-| Run Java/Kotlin | **partial** | `jdk4py` from PyPI = JRE only (no `javac`) |
+| Run Go | **yes** | `install-runtimes.sh --pypi go`; `GOPROXY=direct` clones modules from GitHub |
+| Run Java/Kotlin | **partial** | `jdk4py` from PyPI = JRE 25 only (no `javac`); full JDK needs a bundle |
+| Run .NET / PHP / Ruby | **no** | all need a carried-in toolchain (`fetch_deps.py stacks`) |
 | Debug with gdb | **no** | `gdb`/`lldb`/`valgrind`/`strace` are not vendored; `addr2line`, `readelf`, `objdump` are |
 | GTK3 / WebKitGTK development | **no** | the `-dev` chain is ~40 packages, 21 of the vendored ones are still uninstallable — see §4 |
 
@@ -64,6 +74,19 @@ From `scripts/verify.sh` (13 checks, all green at the time of writing) and
 check reported why.
 
 ---
+
+## 2b. The two open doors
+
+| Door | Reaches | Buys you |
+|------|---------|----------|
+| **PyPI** | `pypi.org`, `files.pythonhosted.org` | Rust toolchain (`arena-rust-toolchain`), Go (`go-bin`), JRE (`jdk4py`), `uv`, zig, ninja, meson, pytest, ruff, clang-format, libclang, cppyy |
+| **npm** | `registry.npmjs.org` | Chromium (`@sparticuz/chromium`), puppeteer-core, bun, deno, esbuild, typescript, @swc/core, sharp, playwright-core |
+| GitHub (clone/API only) | `github.com`, `api.github.com`, `codeload.github.com` | `Ulyanique/arena.crates` (814 crates), `go get` module fetches, source tarballs |
+| Everything else | — | blocked: Debian mirrors, crates.io, rust-lang, goproxy, **GitHub release assets**, go.dev, nodejs.org, .NET CDN |
+
+That is why `scripts/provision-online.sh` can turn a bare VM into a polyglot
+build machine with no uploads, while a JDK/.NET/PHP/gdb still needs the Windows
+fetcher. Per-stack recipes: [stack.md](stack.md).
 
 ## 3. The vendored set, exactly
 
@@ -132,10 +155,13 @@ Then `python3 tools/vendor-audit.py` should report `0 not installable`.
 | Rust 1.97.0 | PyPI `arena-rust-toolchain` wheels (283 MB) | `static.rust-lang.org` + `rustup` blocked |
 | Crates | `Ulyanique/arena.crates` mirror (814 crates) or an uploaded `Cargo.lock` set | `static.crates.io` blocked |
 | Zig, ninja, meson, pytest, ruff, shellcheck, clang-format, libclang | PyPI wheels via `scripts/install-pytools.sh` | PyPI is reachable |
-| Go, JDK (full), gdb | nothing yet | modules/toolchains blocked, no vendored build |
+| Go | **PyPI `go-bin`** (1.27.5), modules via `GOPROXY=direct` | goproxy blocked, but git is not |
+| JDK (full), .NET, PHP | nothing yet | CDNs blocked; `fetch_deps.py stacks` + bundle |
+| gdb / strace / valgrind | `fetch_deps.py debs --profile debug` | not vendored yet |
 
-The rule that emerges: **PyPI and GitHub are the two open doors.** Everything in
-this repo uses one of them, or is vendored.
+The rule that emerges: **PyPI, npm and plain `git clone` are the open doors.**
+Everything in this repo uses one of them, or is vendored, or is carried in from
+a machine that is not restricted.
 
 ---
 

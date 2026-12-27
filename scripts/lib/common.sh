@@ -27,6 +27,12 @@ readonly MANIFEST_DIR="$REPO_ROOT/manifest"
 readonly ARENA_PREFIX="${ARENA_PREFIX:-/opt/arena/libs}"
 readonly ARENA_BIN_LINK_DIR="${ARENA_BIN_LINK_DIR:-/usr/local/bin}"
 readonly ARENA_STATE_DIR="${ARENA_STATE_DIR:-/tmp/arena-libs}"
+# npm-based tools: headless Chromium (visual checks) and the JS/TS runtime set.
+readonly ARENA_BROWSER_DIR="${ARENA_BROWSER_DIR:-$ARENA_PREFIX/browser}"
+readonly ARENA_NODE_DIR="${ARENA_NODE_DIR:-$ARENA_PREFIX/node}"
+# Language runtimes fetched on a networked machine (Go, JDK, .NET, PHP ...).
+readonly VENDOR_STACK_DIR="$REPO_ROOT/vendor/stacks"
+readonly ARENA_STACK_DIR="${ARENA_STACK_DIR:-$ARENA_PREFIX/stacks}"
 
 # --- colours ----------------------------------------------------------------
 if [ -t 2 ] && [ "${NO_COLOR:-0}" = "0" ]; then

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Build dashboard</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: #0b1020; color: #e8f0ff; }
+  header { padding: 22px 28px 10px; }
+  h1 { margin: 0; font-size: 26px; letter-spacing: .2px; }
+  p.sub { margin: 4px 0 0; color: #93a4c8; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 18px 28px 28px; }
+  .card { background: #131a30; border: 1px solid #253055; border-radius: 12px; padding: 14px 16px; }
+  .k { font-size: 26px; font-weight: 700; }
+  .k.ok { color: #6ee7a8; } .k.warn { color: #ffd166; } .k.bad { color: #ff7b72; }
+  .l { color: #93a4c8; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+  canvas { display: block; margin: 0 28px 24px; background: #131a30; border: 1px solid #253055; border-radius: 12px; }
+  #chart { width: 100%; height: 180px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Build dashboard</h1>
+  <p class="sub">rendered by headless Chromium inside the arena.ai VM</p>
+</header>
+<div class="grid">
+  <div class="card"><div class="l">c / c++</div><div class="k ok">PASS</div></div>
+  <div class="card"><div class="l">rust</div><div class="k ok">PASS</div></div>
+  <div class="card"><div class="l">go</div><div class="k ok">PASS</div></div>
+  <div class="card"><div class="l">node / bun / deno</div><div class="k ok">PASS</div></div>
+  <div class="card"><div class="l">opengl (llvmpipe)</div><div class="k ok">PASS</div></div>
+  <div class="card"><div class="l">gui toolkit</div><div class="k warn">TODO</div></div>
+</div>
+<canvas id="chart" width="1120" height="180"></canvas>
+<script>
+  const c = document.getElementById("chart").getContext("2d");
+  const bars = [42, 68, 55, 90, 74, 61, 83];
+  const w = 1120 / bars.length;
+  bars.forEach((v, i) => {
+    const h = (v / 100) * 150;
+    c.fillStyle = i === 3 ? "#8ab4ff" : "#31406b";
+    c.fillRect(i * w + 18, 165 - h, w - 36, h);
+  });
+  console.log("dashboard ready");
+</script>
+</body>
+</html>
