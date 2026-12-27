@@ -2,44 +2,107 @@
 # End-to-end smoke test of everything this repository claims to provide.
 #
 #   scripts/verify.sh                 # build and run all samples
-#   scripts/verify.sh --only x11      # a single check
+#   scripts/verify.sh --only x11      # a single check (repeatable or comma-sep)
+#   scripts/verify.sh --json          # machine-readable report on stdout (schema v1)
 #   scripts/verify.sh --keep          # keep the build tree for inspection
 #   scripts/verify.sh --list          # list check names
 #
 # Each check prints PASS / FAIL / SKIP with a one-line reason. The exit code is
-# non-zero when anything fails, so this is CI-usable as-is.
+# non-zero when anything fails, so this is CI-usable as-is. Schema for --json
+# is documented in docs/architecture.md.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 set +e
 
-ONLY=""
+ALL_CHECKS=(c cpp cmake python node x11 pdfium rust cargo crates gl go bun deno nodetools browser zig display)
+declare -a ONLY_LIST=()
 KEEP=0
+JSON=0
 BUILD="${ARENA_BUILD_DIR:-/tmp/arena-build}"
 LOG="$BUILD/verify.log"
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --only)  ONLY="$2"; shift 2 ;;
+        --only)
+            [ $# -ge 2 ] || die "--only requires a check name"
+            IFS=',' read -r -a _only_parts <<<"$2"
+            for _item in "${_only_parts[@]}"; do
+                [ -n "$_item" ] || continue
+                _valid=0
+                for _known in "${ALL_CHECKS[@]}"; do
+                    [ "$_item" = "$_known" ] && { _valid=1; break; }
+                done
+                [ "$_valid" = "1" ] || die "unknown check: $_item (try --list)"
+                ONLY_LIST+=("$_item")
+            done
+            shift 2
+            ;;
         --keep)  KEEP=1; shift ;;
-        --list)  printf 'c\ncpp\ncmake\npython\nnode\nx11\npdfium\nrust\ncargo\ncrates\ngl\ngo\nbun\ndeno\nnodetools\nbrowser\nzig\ndisplay\n'; exit 0 ;;
-        --build-dir) BUILD="$2"; LOG="$BUILD/verify.log"; shift 2 ;;
-        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+        --json)  JSON=1; shift ;;
+        --list)  printf '%s\n' "${ALL_CHECKS[@]}"; exit 0 ;;
+        --build-dir)
+            [ $# -ge 2 ] || die "--build-dir requires a path"
+            BUILD="$2"; LOG="$BUILD/verify.log"; shift 2
+            ;;
+        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
 done
 
+# With --json, stdout must carry nothing but the JSON payload: the human
+# progress goes to stderr, and JSON is written to fd 3 (original stdout).
+if [ "$JSON" = "1" ]; then
+    exec 3>&1
+    exec 1>&2
+fi
+
 mkdir -p "$BUILD" || die "cannot create build dir $BUILD"
 : > "$LOG"
+RESULTS_FILE="$BUILD/.verify-results.tsv"
+: > "$RESULTS_FILE"
 EXAMPLES="$REPO_ROOT/examples"
 
 PASS=0; FAIL=0; SKIP=0
 declare -a FAILED=()
+CHECK_START_MS=0
 
-pass() { PASS=$((PASS+1)); printf '  %sPASS%s  %-10s %s\n' "$C_GREEN" "$C_RESET" "$1" "${2:-}"; }
-skip() { SKIP=$((SKIP+1)); printf '  %sSKIP%s  %-10s %s\n' "$C_YELLOW" "$C_RESET" "$1" "${2:-}"; }
-fail() { FAIL=$((FAIL+1)); FAILED+=("$1"); printf '  %sFAIL%s  %-10s %s\n' "$C_RED" "$C_RESET" "$1" "${2:-}"; }
+now_ms() {
+    local ms
+    ms="$(date +%s%3N 2>/dev/null || true)"
+    case "$ms" in
+        *[!0-9]*|"") printf '%s\n' "$(( $(date +%s) * 1000 ))" ;;
+        *) printf '%s\n' "$ms" ;;
+    esac
+}
 
-want() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
+record_result() { # record_result <name> <status> <detail>
+    local dur=0 now clean_detail
+    now="$(now_ms)"
+    if [ "$CHECK_START_MS" -gt 0 ] && [ "$now" -ge "$CHECK_START_MS" ]; then
+        dur=$(( now - CHECK_START_MS ))
+    fi
+    clean_detail="$(printf '%s' "${3:-}" | tr '\n\r\t' '   ')"
+    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$dur" "$clean_detail" >> "$RESULTS_FILE"
+}
+
+pass() { PASS=$((PASS+1)); record_result "$1" "pass" "${2:-}"; printf '  %sPASS%s  %-10s %s\n' "$C_GREEN" "$C_RESET" "$1" "${2:-}"; }
+skip() { SKIP=$((SKIP+1)); record_result "$1" "skip" "${2:-}"; printf '  %sSKIP%s  %-10s %s\n' "$C_YELLOW" "$C_RESET" "$1" "${2:-}"; }
+fail() { FAIL=$((FAIL+1)); FAILED+=("$1"); record_result "$1" "fail" "${2:-}"; printf '  %sFAIL%s  %-10s %s\n' "$C_RED" "$C_RESET" "$1" "${2:-}"; }
+
+want() {
+    if [ "${#ONLY_LIST[@]}" -eq 0 ]; then
+        CHECK_START_MS="$(now_ms)"
+        return 0
+    fi
+    local item
+    for item in "${ONLY_LIST[@]}"; do
+        if [ "$item" = "$1" ]; then
+            CHECK_START_MS="$(now_ms)"
+            return 0
+        fi
+    done
+    return 1
+}
 
 run_logged() { # run_logged <cmd...>; logs output, returns command status
     { printf '\n$ %s\n' "$*"; "$@" 2>&1; } >>"$LOG" 2>&1
@@ -199,17 +262,17 @@ if want pdfium; then
 fi
 
 # --- Rust -------------------------------------------------------------------
-if want rust; then
-    # The arena-rust-toolchain layout puts binaries in <prefix>/prefix/bin.
-    RUST_BIN=""
-    if [ -x "$ARENA_PREFIX/rust/prefix/bin/rustc" ]; then
-        RUST_BIN="$ARENA_PREFIX/rust/prefix/bin"
-    elif [ -x "$ARENA_PREFIX/rust/bin/rustc" ]; then
-        RUST_BIN="$ARENA_PREFIX/rust/bin"
-    elif have rustc; then
-        RUST_BIN="$(dirname "$(command -v rustc)")"
-    fi
+# The arena-rust-toolchain layout puts binaries in <prefix>/prefix/bin.
+RUST_BIN=""
+if [ -x "$ARENA_PREFIX/rust/prefix/bin/rustc" ]; then
+    RUST_BIN="$ARENA_PREFIX/rust/prefix/bin"
+elif [ -x "$ARENA_PREFIX/rust/bin/rustc" ]; then
+    RUST_BIN="$ARENA_PREFIX/rust/bin"
+elif have rustc; then
+    RUST_BIN="$(dirname "$(command -v rustc)")"
+fi
 
+if want rust; then
     if [ -z "$RUST_BIN" ]; then
         skip rust "rustc not installed (scripts/install-rust.sh)"
     elif run_logged "$RUST_BIN/rustc" --edition 2021 -O "$EXAMPLES/rust/hello.rs" -o "$BUILD/hello_rs"; then
@@ -226,10 +289,15 @@ if want rust; then
             fail rust "compilation failed (see $LOG)"
         fi
     fi
+fi
 
-    if want cargo; then :; fi
-    if [ -x "$RUST_BIN/cargo" ] || have cargo; then
-        CARGO="$(command -v cargo 2>/dev/null || echo "$RUST_BIN/cargo")"
+if want cargo; then
+    if [ -n "$RUST_BIN" ] && [ -x "$RUST_BIN/cargo" ]; then
+        CARGO="$RUST_BIN/cargo"
+        printf '        %s\n' "$("$CARGO" --version 2>/dev/null)"
+        pass cargo "cargo present"
+    elif have cargo; then
+        CARGO="$(command -v cargo)"
         printf '        %s\n' "$("$CARGO" --version 2>/dev/null)"
         pass cargo "cargo present"
     else
@@ -446,6 +514,52 @@ fi
 head1 "Summary"
 printf '  %s%d passed%s   %s%d failed%s   %s%d skipped%s\n' \
     "$C_GREEN" "$PASS" "$C_RESET" "$C_RED" "$FAIL" "$C_RESET" "$C_YELLOW" "$SKIP" "$C_RESET"
+
+if [ "$JSON" = "1" ]; then
+    python3 - "$RESULTS_FILE" "$BUILD" "$LOG" "$PASS" "$FAIL" "$SKIP" >&3 <<'PY'
+import json, sys, time
+
+results_path, build_dir, log_path, p, f, s = sys.argv[1:7]
+checks = []
+failed = []
+with open(results_path, encoding="utf-8") as fh:
+    for line in fh:
+        line = line.rstrip("\n")
+        if not line:
+            continue
+        parts = line.split("\t", 3)
+        name = parts[0]
+        status = parts[1]
+        duration_ms = int(parts[2])
+        detail = parts[3] if len(parts) > 3 else ""
+        checks.append({
+            "name": name,
+            "status": status,
+            "detail": detail,
+            "duration_ms": duration_ms,
+        })
+        if status == "fail":
+            failed.append(name)
+
+payload = {
+    "schema_version": 1,
+    "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    "ok": int(f) == 0,
+    "build_dir": build_dir,
+    "log": log_path,
+    "summary": {
+        "total": len(checks),
+        "passed": int(p),
+        "failed": int(f),
+        "skipped": int(s),
+    },
+    "failed": failed,
+    "checks": checks,
+}
+print(json.dumps(payload, indent=2))
+PY
+fi
+
 if [ "$FAIL" -gt 0 ]; then
     printf '  failed: %s\n' "${FAILED[*]}"
     printf '  log   : %s\n' "$LOG"

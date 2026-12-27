@@ -1,5 +1,12 @@
 {
   "_comment": "Edit this file to change what `fetch_deps.py` downloads. Versions and package names are all here - the fetcher resolves the dependency closure itself.",
+  "default_profiles": [
+    "cpp-base",
+    "display",
+    "gl",
+    "pdf",
+    "debug"
+  ],
   "profiles": {
     "cpp-base": [
       "libx11-dev",

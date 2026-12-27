@@ -167,7 +167,7 @@ Flags worth knowing:
 
 | Flag | Effect |
 |------|--------|
-| `--strict` | never force a dependency; skips the 18 packages with unmet deps (including `xvfb`) |
+| `--strict` | never force a dependency; skips the 21 packages with unmet deps (mostly GTK3/WebKitGTK -dev) |
 | `--skip-debs`, `--skip-toolchains` | partial runs |
 | `--check` | verify only: checksums + capability report, changes nothing |
 | `--verify-checksums` | validate every vendored file against `manifest/SHA256SUMS` |
@@ -260,16 +260,20 @@ gcc -O2 examples/gl/gl_info.c -o /tmp/gl_info -lGL -lX11 && /tmp/gl_info
 ```bash
 ./scripts/verify.sh                      # all smoke tests, exit 1 on failure
 ./scripts/verify.sh --only x11 --keep    # one check, keep the build tree
+./scripts/verify.sh --json               # machine-readable report (schema in docs/architecture.md)
 ./scripts/doctor.sh --json               # capability map for tooling
+make preflight                           # manifest-check + audit + selftest + verify + resources
 ```
 
 `scripts/verify.sh` is the regression suite for this repository: run it after
 any change to `vendor/`, `scripts/` or the base image.
 
-Debugging has no `gdb`, `lldb`, `valgrind` or `strace` in the image — see
-[docs/troubleshooting.md](docs/troubleshooting.md) for what to do instead
+Debugging has no `gdb`, `lldb`, `valgrind` or `strace` in the committed image —
+`fetch-all.ps1` includes the `debug` profile (`gdb`, `libc6-dbg`, `strace`,
+`ltrace`, `valgrind`, `file`) by default for Windows bundles; until carried over,
+see [docs/troubleshooting.md](docs/troubleshooting.md) for what to do instead
 (`addr2line`, `catchsegv`-free core dumps via `ulimit -c`, `LD_DEBUG`, sanitizers
-built into gcc, and adding `gdb` through `fetch-vendor.sh`).
+built into gcc).
 
 ### 4.5 Extra tools from PyPI
 
@@ -330,10 +334,13 @@ powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
 # -Full         -> carry the Rust wheels (282 MB) instead of fetching them on the VM
 ```
 
-It checks the host, downloads the essential `.deb` profiles and the Rust
-toolchain, verifies every checksum and leaves `dist\arena-libs-bundle-<stamp>.zip`
-to carry over — **lean by default** (the VM downloads Rust from PyPI, so 282 MB of wheels stay home) and split into `-SplitMb 95` parts, because GitHub
-refuses files over 100 MB and a "full" bundle is 500–600 MB:
+It checks the host, downloads the essential `.deb` profiles (`cpp-base`,
+`display`, `gl`, `pdf`, `debug` — `debug` adds `gdb`/`strace`/`valgrind`/`ltrace`,
+~25 MB, and may need `bootstrap.sh`'s default graceful mode if `libpython3.11`/`libc6-dbg`
+pins drift slightly) plus the Rust toolchain, verifies every checksum and leaves
+`dist\arena-libs-bundle-<stamp>.zip` to carry over — **lean by default** (the VM
+downloads Rust from PyPI, so 282 MB of wheels stay home) and split into `-SplitMb 95`
+parts, because GitHub refuses files over 100 MB and a "full" bundle is 500–600 MB:
 
 ```powershell
 # parts: ...zip.part-000 / part-001 / … + ...zip.parts.json

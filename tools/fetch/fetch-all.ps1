@@ -6,9 +6,9 @@
 .DESCRIPTION
     One-shot Windows wrapper around tools/fetch/fetch_deps.py.
 
-    Default run - the essentials (C/C++ with GUI, display, OpenGL, PDFium, Rust):
+    Default run - the essentials (C/C++ with GUI, display, OpenGL, PDFium, debuggers, Rust):
 
-        debs    cpp-base, display, gl, pdf
+        debs    cpp-base, display, gl, pdf, debug   (spec.json -> default_profiles)
         rust    rustc + cargo + clippy + rustfmt + libstd (PyPI wheels)
         verify  re-check every checksum that was written
         bundle  dist\arena-libs-bundle-<stamp>.zip  ->  carry to the VM
@@ -411,13 +411,26 @@ try {
     }
 
     # ------------------------------------------------------------- resolution --
+    $defaultProfiles = @('cpp-base', 'display', 'gl', 'pdf', 'debug')
+    $specPath = Join-Path $here 'spec.json'
+    if (Test-Path -LiteralPath $specPath) {
+        try {
+            $specData = (Get-Content -LiteralPath $specPath -Raw -Encoding UTF8) | ConvertFrom-Json
+            if ($specData.default_profiles -and @($specData.default_profiles).Count -gt 0) {
+                $defaultProfiles = @($specData.default_profiles | ForEach-Object { [string]$_ })
+            }
+        } catch {
+            # fall back to the built-in default_profiles list
+        }
+    }
+
     if ($Everything) {
         $debsProfiles = @('full')
         $WithStacks = [switch]$true
     } elseif ($Profile -and $Profile.Count -gt 0) {
         $debsProfiles = $Profile
     } else {
-        $debsProfiles = @('cpp-base', 'display', 'gl', 'pdf')
+        $debsProfiles = $defaultProfiles
     }
 
     $modeText = 'download'

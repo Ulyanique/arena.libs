@@ -426,7 +426,7 @@ def main() -> int:
     else:
         print(human_report(result))
 
-    if args.require_all and (result["unsatisfied"] or result["blocked"]):
+    if args.require_all and (result["missing_names"] or result["blocked"]):
         return 1
     return 0
 

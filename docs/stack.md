@@ -51,7 +51,7 @@ Legend: ✅ works today on a fresh VM · 🟡 partial · 🔴 needs a carried-in
 | **Ruby** | — | bring it | 🔴 | build from source or carry a binary |
 | **Zig** | zig 0.17.1 (`zig cc` too) | PyPI | ✅ | `install-pytools.sh --profile zig` |
 | **Go/Rust CLI tools** | jq, rg, fzf, gh, yq | bring it | 🔴 | `stacks --name devtools` |
-| **Debugger** | gdb | bring it (`.deb`) | 🔴 | `debs --profile debug`; `addr2line`/`readelf`/`llvm-tools` work now |
+| **Debugger** | gdb, strace, valgrind, ltrace | bring it (`.deb`, default in `fetch-all.ps1`) | 🔴 | `fetch-all.ps1` includes `debug` (~25 MB); `addr2line`/`readelf`/`llvm-tools` work now |
 | **PDF** | PDFium 152 | vendored | ✅ | render/inspect without Poppler |
 | **Screenshots (X11)** | ImageMagick `import` | base | ✅ | `scripts/screenshot.sh` |
 | **Cross-compiling** | zig cc, `rustc --target wasm32` | PyPI | 🟡 | arm/musl targets need extra std libs |
@@ -229,8 +229,10 @@ are the only open doors.
 
 1. **No GUI toolkit yet** — the display works (2D + OpenGL), GTK3/WebKit `-dev`
    is 57 packages short. One `fetch_deps.py debs --profile cpp-gui` closes it.
-2. **No debugger** — `gdb` is a `.deb` profile away; until then: sanitizers,
-   core dumps, `addr2line`, `llvm-symbolizer` (ships with the Rust toolchain).
+2. **No debugger in the repo yet** — `fetch-all.ps1` now fetches `debug` (`gdb`,
+   `strace`, `valgrind`, `ltrace`, +~25 MB) by default, just carry the bundle over;
+   until then: sanitizers, core dumps, `addr2line`, `llvm-symbolizer` (ships with
+   the Rust toolchain).
 3. **Rust**: no `rustdoc`/`cargo doc`, no `rust-analyzer` binary, no cross targets
    beyond wasm32.
 4. **Java**: JRE only on the VM; `javac` needs the JDK bundle.

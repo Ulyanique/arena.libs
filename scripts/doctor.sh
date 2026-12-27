@@ -271,7 +271,7 @@ verdict "virtual X display"   "${CAP[display]:-no}" "$([ "${CAP[display]:-no}" =
 verdict "OpenGL rendering"    "${CAP[opengl]:-no}"  "$([ "${CAP[opengl]:-no}" = no ] && echo 'install the GL/mesa .deb set')"
 verdict "web visual checks"   "${CAP[browser]:-no}" "$([ "${CAP[browser]:-no}" != ok ] && echo 'scripts/install-browser.sh')"
 verdict "screenshots"         "${CAP[screenshots]:-no}"
-verdict "debug with gdb"      "${CAP[debugger]:-no}"
+verdict "debug with gdb"      "${CAP[debugger]:-no}" "$([ "${CAP[debugger]:-no}" = no ] && echo 'fetch_deps.py debs --profile debug')"
 
 cat >&2 <<EOF
 

@@ -20,7 +20,8 @@ cd arena.libs
 sudo scripts/bootstrap.sh            # vendored .debs + cmake + pdfium + static Xvfb + Rust
 source /opt/arena/libs/env.sh        # PATH, JAVA_HOME, GOPROXY, browser libs
 scripts/doctor.sh                    # capabilities, live
-scripts/verify.sh                    # prove it: build + run + render
+scripts/verify.sh                    # prove it: build + run + render (--json supported)
+make preflight                       # manifest-check + audit + selftest + verify + resources
 ```
 
 `bootstrap.sh` is offline. Everything below uses the two hosts the VM *can*
@@ -104,7 +105,7 @@ scripts/browser.sh pdf report.html --out /tmp/report.pdf
 
 ```powershell
 # On a Windows/macOS machine with normal internet access, inside a checkout.
-# One command does the whole sequence below (essentials + bundle):
+# One command does the whole sequence below (cpp-base, display, gl, pdf, debug + bundle):
 powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
 #   -Everything  -> every .deb profile plus Go, JDK, .NET, PHP, jq/rg/fzf/gh
 #   -WithStacks  -> only those runtimes        -DryRun -> plan only

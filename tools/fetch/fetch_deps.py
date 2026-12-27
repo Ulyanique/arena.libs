@@ -519,6 +519,7 @@ class BaseImage:
 SPEC_PATH = REPO_ROOT / "tools" / "fetch" / "spec.json"
 
 DEFAULT_SPEC = {
+    "default_profiles": ["cpp-base", "display", "gl", "pdf", "debug"],
     "profiles": {
         "cpp-base": [
             "libx11-dev", "libxext-dev", "libxrender-dev", "libxi-dev",
@@ -603,28 +604,41 @@ def build_index(args) -> DebIndex:
     return index
 
 
+def expand_profiles(spec: dict, requested: list[str]) -> list[str]:
+    profiles = spec.get("profiles", {})
+    defaults = list(spec.get("default_profiles", DEFAULT_SPEC["default_profiles"]))
+    roots: list[str] = []
+
+    expanded: list[str] = []
+    for name in requested:
+        if name == "default":
+            expanded.extend(defaults)
+        elif name == "full":
+            expanded.extend(k for k in profiles if k != "full")
+        else:
+            expanded.append(name)
+
+    for profile in expanded:
+        if profile not in profiles:
+            known = ", ".join(["default", *profiles])
+            die(f"unknown profile '{profile}' (known: {known})")
+        for pkg in profiles[profile]:
+            if pkg not in roots:
+                roots.append(pkg)
+    return roots
+
+
 def cmd_debs(args) -> int:
     spec = load_spec()
     index = build_index(args)
 
-    profiles = spec.get("profiles", {})
-    roots: list[str] = []
-    for profile in args.profile:
-        if profile == "full":
-            # union of every profile, de-duplicated, order preserved
-            for name in profiles:
-                if name != "full":
-                    for pkg in profiles[name]:
-                        if pkg not in roots:
-                            roots.append(pkg)
-            continue
-        if profile not in profiles:
-            die(f"unknown profile '{profile}' (known: {', '.join(profiles)})")
-        roots += profiles[profile]
-    roots += args.add
+    roots = expand_profiles(spec, args.profile)
+    for pkg in args.add:
+        if pkg not in roots:
+            roots.append(pkg)
 
     if not roots:
-        die("nothing to fetch: pass --profile and/or --add <package>")
+        die("nothing to fetch: pass --profile and/or --add <package> (try --profile default)")
 
     base = BaseImage.load(Path(args.base_image_file)) if not args.no_base_image else BaseImage()
     Color.info(f"resolving closure for {len(roots)} requested packages "
@@ -1320,7 +1334,7 @@ def cmd_bundle(args) -> int:
         print("  per-file limit. Commit the parts and the .parts.json:")
         print(f"    git add -f {target.name}.part-* {manifest_path.name}   # dist/ is gitignored")
         print("  then on the VM:")
-        print(f"    git clone <repo> /tmp/transfer && cd /tmp/transfer")
+        print("    git clone <repo> /tmp/transfer && cd /tmp/transfer")
         print(f"    python3 tools/fetch/fetch_deps.py join {manifest_path.name} --out /tmp/bundle.zip")
         print(f"    # parts only? cat {target.name}.part-* > /tmp/bundle.zip")
         print()
@@ -1343,7 +1357,7 @@ def cmd_bundle(args) -> int:
     print("  On the VM:")
     if parts and manifest_path is not None:
         print(f"    python3 tools/fetch/fetch_deps.py join {manifest_path.name} --out /tmp/bundle.zip")
-        print(f"    unzip /tmp/bundle.zip -d ~/arena.libs")
+        print("    unzip /tmp/bundle.zip -d ~/arena.libs")
     else:
         print(f"    unzip {target.name} -d ~/arena.libs")
         print(f"    # no unzip? python3 -m zipfile -e {target.name} ~/arena.libs")
@@ -1580,6 +1594,14 @@ def cmd_selftest(args) -> int:
         except RuntimeError:
             check("join rejects a corrupted part", True)
 
+    spec_loaded = load_spec()
+    defaults = spec_loaded.get("default_profiles", [])
+    check("default_profiles includes debug", "debug" in defaults and "cpp-base" in defaults)
+    default_roots = expand_profiles(spec_loaded, ["default"])
+    check("default profile expands cleanly without duplicates",
+          "gdb" in default_roots and "libx11-dev" in default_roots
+          and len(default_roots) == len(set(default_roots)))
+
     failed = [name for name, ok in checks if not ok]
     print()
     if failed:
@@ -1598,6 +1620,8 @@ def cmd_profiles(args) -> int:
         preview = ", ".join(packages[:4])
         more = f" (+{len(packages) - 4} more)" if len(packages) > 4 else ""
         print(f"  {name:<10} {preview}{more}")
+    defaults = spec.get("default_profiles", DEFAULT_SPEC["default_profiles"])
+    print(f"  {'default':<10} {', '.join(defaults)} (fetch-all.ps1 default)")
     print("  full       union of all of the above")
     rust = spec.get("rust", {})
     print(f"\n  rust       {rust.get('version')} components: "
@@ -1677,7 +1701,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("stacks", help="download language runtimes the VM cannot reach")
     p.add_argument("--name", action="append", default=[],
-                   help="runtime from spec.json: go, jdk, dotnet, php, debug, devtools")
+                   help="runtime from spec.json: go, jdk, dotnet, php, devtools")
     p.add_argument("--all", action="store_true")
     p.add_argument("--list", action="store_true")
     p.set_defaults(func=cmd_stacks)

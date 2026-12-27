@@ -3,6 +3,7 @@
 #   make            -> help
 #   make bootstrap  -> provision this VM (packages + toolchains + env)
 #   make verify     -> build/run every smoke test
+#   make preflight  -> manifest-check + audit + selftest + verify + resources
 #   make doctor     -> what can this VM do right now
 #   make display    -> start the virtual X display and print the DISPLAY value
 
@@ -12,8 +13,8 @@ S     := scripts
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap online debs toolchains rust xvfb-static crates fetch-help \
         pytools pytools-all browser node-tools runtimes stack-help gl-stub doctor \
-        verify audit manifest manifest-check resources vendor-prune display display-stop \
-        display-status display-gl screenshot web-shot clean
+        verify selftest preflight audit manifest manifest-check resources vendor-prune \
+        display display-stop display-status display-gl screenshot web-shot clean
 
 help: ## show this help
 	@printf '\narena.libs targets:\n\n'
@@ -78,6 +79,16 @@ doctor: ## capability report for the current VM
 
 verify: ## build and run all smoke tests
 	@$(S)/verify.sh
+
+selftest: ## offline self-tests for tools/fetch/fetch_deps.py
+	@python3 tools/fetch/fetch_deps.py selftest
+
+preflight: ## manifest-check + audit + selftest + verify + resources in one shot
+	@$(MAKE) --no-print-directory manifest-check
+	@$(MAKE) --no-print-directory audit
+	@$(MAKE) --no-print-directory selftest
+	@$(MAKE) --no-print-directory verify
+	@$(MAKE) --no-print-directory resources
 
 resources: ## what this VM actually has: cpu, RAM, disk, GPU, KVM, ulimits
 	@$(S)/resources.sh

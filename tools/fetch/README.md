@@ -21,7 +21,7 @@ tools/fetch/
 ## 0. One command (PowerShell)
 
 If you just want "everything the VM cannot download", run this and skip to
-section 2 for the carry-over:
+section 1 for the carry-over:
 
 ```powershell
 git clone https://github.com/Ulyanique/arena.libs
@@ -29,10 +29,14 @@ cd arena.libs
 powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
 ```
 
-Defaults: check the host, download the four essential `.deb` profiles
-(`cpp-base`, `display`, `gl`, `pdf`), the Rust toolchain, verify every checksum,
-and build `dist\arena-libs-bundle-<stamp>.zip`. Progress is printed as
-`[3/6] ...`, and a transcript is kept in `dist\fetch-<stamp>.log`.
+Defaults (from `spec.json` → `default_profiles`): check the host, download the
+five essential `.deb` profiles (`cpp-base`, `display`, `gl`, `pdf`, `debug`),
+the Rust toolchain, verify every checksum, and build a lean, split
+`dist\arena-libs-bundle-<stamp>.zip`. `debug` adds `gdb`, `libc6-dbg`, `strace`,
+`ltrace`, `valgrind` and `file` (+~25 MB; if `libpython3.11`/`libc6-dbg` pins
+drift slightly from the VM base image, `bootstrap.sh`'s default graceful mode
+still installs them while `--strict` skips drifted pins). Progress is printed
+as `[3/6] ...`, and a transcript is kept in `dist\fetch-<stamp>.log`.
 
 | Flag | Effect |
 |---|---|
@@ -240,7 +244,7 @@ Caveats worth knowing before running it:
 |---------|--------------|
 | `doctor` | Probes every host this repo depends on and prints reachable/blocked. Run it first; a corporate proxy changes the answer. |
 | `profiles` | Lists the package profiles defined in `spec.json`. |
-| `debs --profile NAME` | Resolves a package set **with the full dependency closure** (Debian version comparison, `Provides`, alternatives) and downloads the `.deb` files into `vendor/deb/bookworm/amd64/`. |
+| `debs --profile NAME` | Resolves a package set **with the full dependency closure** (Debian version comparison, `Provides`, alternatives) and downloads the `.deb` files into `vendor/deb/bookworm/amd64/`. Pass `--profile default` for `spec.json`'s `default_profiles`. |
 | `debs --add pkg --add pkg2` | Same, for explicit package names instead of a profile (repeatable). |
 | `rust` | Downloads the Rust toolchain: `--source pypi` (the `arena-rust-toolchain` wheels, recommended) or the official `static.rust-lang.org` tarballs (`rustc`, `cargo`, `rust-std`, `clippy`, `rustfmt`). |
 | `stacks --name go --name jdk` | Language runtimes the VM cannot reach: `go`, `jdk`, `dotnet`, `php`, `devtools` (jq, rg, fzf, gh, yq). Resolves GitHub releases through the API, so the exact asset names always match. |
@@ -251,7 +255,7 @@ Caveats worth knowing before running it:
 | `bundle [--split 95]` | Packs everything for the trip to the VM; `--split` also cuts it into committable parts. |
 | `split <archive> --size 95` | Cuts a bundle produced earlier into committable parts. |
 | `join <*.parts.json>` | Reassembles a split bundle, verifying every checksum. |
-| `selftest` | 20 self-checks of the resolver, the index loader, the parser and the split/join round trip. Run it after editing the script. |
+| `selftest` | 22 self-checks of the resolver, the index loader, the parser, default profiles and the split/join round trip. Run it after editing the script. |
 
 Common flags: `--dry-run` (resolve and print, download nothing), `--jobs N`
 (default 4), `--out DIR`, `--index-file PATH` (use a local `Packages` file
@@ -266,40 +270,41 @@ The script never hardcodes a version. `spec.json` holds the pins:
 
 ```json
 {
-  "mirror": {
-    "snapshot": "20260610T000000Z",
-    "suite": "bookworm",
-    "arch": "amd64"
-  },
+  "default_profiles": ["cpp-base", "display", "gl", "pdf", "debug"],
   "profiles": {
-    "cpp-base": ["build-essential", "cmake", "..."],
-    "cpp-gui":  ["libgtk-3-dev", "libgtk-3-0", "..."]
+    "cpp-base": ["libx11-dev", "libxext-dev", "pkg-config", "..."],
+    "cpp-gui":  ["libgtk-3-dev", "libglib2.0-dev", "..."],
+    "debug":    ["gdb", "libc6-dbg", "strace", "ltrace", "valgrind", "file"]
   },
   "rust": {
     "version": "1.97.0",
     "target": "x86_64-unknown-linux-gnu",
-    "components": ["rustc", "cargo", "rust-std", "clippy", "rustfmt"],
-    "sources": ["crates.io", "arena"]
+    "components": ["rustc", "cargo", "rust-std", "clippy", "rustfmt"]
+  },
+  "crates": {
+    "sources": ["crates.io", "arena"],
+    "arena_repo": "Ulyanique/arena.crates"
   }
 }
 ```
 
 Asked for "Rust 1.98" or "GTK 3.24.38"? Change the pin (or pass
-`--version`/`--add`) and the next run fetches that instead. The snapshot date
-matches the VM's `sources.list`, which keeps the `-dev` pins compatible with the
-already-installed runtime libraries.
+`--version`/`--add`) and the next run fetches that instead. The fetcher defaults
+to `snapshot.debian.org` (`20260610T000000Z`, matching the VM's `sources.list`)
+to keep `-dev` pins aligned with the already-installed runtime libraries.
 
 Profiles:
 
 | Profile | For | Adds |
 |---------|-----|------|
-| `cpp-base` | plain C/C++ | compilers, `cmake`, `ninja`, `pkg-config`, `libc6-dev` |
+| `cpp-base` | plain C/C++ (default) | X11/XCB/image `-dev` headers, `pkg-config` |
 | `cpp-gui` | GTK3/Qt-ish desktop apps, WebKitGTK, Tauri | `libgtk-3-dev` and its ~40-package closure |
 | `tauri` | Tauri 2 toolchains | `cpp-gui` + WebKitGTK/`libsoup-3` + `librsvg2` + `libssl-dev` |
-| `gl` | OpenGL/GLX applications | `libgl1-mesa-dri`, `libglx-mesa0`, `libgl-dev`, `libegl1` |
-| `display` | virtual display, screenshots | `xvfb`, `xauth`, `x11-utils`, fonts |
-| `debug` | debugging | `gdb`, `strace`, `ltrace`, `valgrind` |
-| `pdf` | PDF work | `libpdfium`-adjacent deps (PDFium itself is vendored) |
+| `gl` | OpenGL/GLX applications (default) | `libgl1-mesa-dri`, `libglx-mesa0`, `libgl-dev`, `libegl1` |
+| `display` | virtual display, screenshots (default) | `xvfb`, `xauth`, `x11-utils`, `xdotool`, fonts |
+| `debug` | debugging (default, +~25 MB) | `gdb`, `libc6-dbg`, `strace`, `ltrace`, `valgrind`, `file` |
+| `pdf` | PDF work (default) | `libpdfium`-adjacent deps (PDFium itself is vendored) |
+| `default` | `fetch-all.ps1` default | `default_profiles` (`cpp-base`, `display`, `gl`, `pdf`, `debug`) |
 | `full` | everything above | union, minus what the base image already ships |
 
 `manifest/base-image-packages.txt` records the 273 packages a vanilla arena.ai
@@ -407,7 +412,7 @@ checks before installing anything.
 | Symptom | Cause / fix |
 |---------|-------------|
 | `doctor` shows everything BLOCKED | Corporate proxy or offline laptop. Point `HTTPS_PROXY` at the proxy, or use `--index-file` with a `Packages` file you carry on a USB stick. |
-| `UnicodeDecodeError` on a `Release` file | Old Python; use `py -3` (3.8+) rather than a 3.6 system install. |
+| `UnicodeDecodeError` on a `Release` file | Old Python; use `py -3` (3.8+) rather than an older system install. |
 | `debs` resolves 0 packages | The snapshot does not carry that name for bookworm/amd64. Try `--add` with the exact `apt-cache search` name, or `--index-file` with a local index. |
 | `crates` reports checksum mismatch | The lockfile was generated against a different registry state. Re-run `cargo update -p <crate>` (on a networked machine) and fetch again. |
 | Bundle is huge | Add `--no-base-image` is the default; drop a profile, or `--jobs 1` to see what dominates. The Rust wheels alone are 283 MB. |

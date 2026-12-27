@@ -7,7 +7,7 @@
 ```console
 $ sudo ./scripts/bootstrap.sh      # поставить всё, что есть в vendor/
 $ ./scripts/doctor.sh              # что эта VM умеет прямо сейчас
-$ ./scripts/verify.sh              # собрать и запустить все smoke-тесты (13 проверок)
+$ ./scripts/verify.sh              # собрать и запустить все smoke-тесты (18 проверок)
 ```
 
 Одна команда для всего, что VM может скачать сама (PyPI + npm):
@@ -209,7 +209,9 @@ gcc -O2 examples/gl/gl_info.c -o /tmp/gl_info -lGL -lX11 && /tmp/gl_info
 ```bash
 ./scripts/verify.sh                    # весь smoke-набор, exit 1 при падении
 ./scripts/verify.sh --only x11 --keep  # одна проверка, дерево сборки сохранить
+./scripts/verify.sh --json             # машинно-читаемый отчёт (схема в docs/architecture.md)
 ./scripts/doctor.sh --json             # карта возможностей для инструментов
+make preflight                         # manifest-check + audit + selftest + verify + resources
 ./scripts/audit-deps.sh                # закрыт ли набор зависимостей
 ./scripts/audit-deps.sh --missing-list # список того, что надо довендорить
 ```
@@ -254,7 +256,10 @@ powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
 # -Full         -> тащить колёса Rust (282 МБ), а не качать их на VM
 ```
 
-Скрипт проверяет хост, скачивает основные профили `.deb` и тулчейн Rust,
+Скрипт проверяет хост, скачивает основные профили `.deb` (`cpp-base`, `display`,
+`gl`, `pdf`, `debug` — последний добавляет `gdb`/`strace`/`valgrind`/`ltrace`,
++~25 МБ; из-за точных версий `libpython3.11`/`libc6-dbg` на VM может понадобиться
+обычный graceful-режим `bootstrap.sh`, а не `--strict`) и тулчейн Rust,
 сверяет контрольные суммы и оставляет `dist\arena-libs-bundle-<stamp>.zip`
 для переноса — по умолчанию **«тощий»** (колёса Rust не везём: VM скачает их
 с PyPI, 571 МБ → ~211 МБ) и **нарезанный на части по 95 МБ** (`-SplitMb 95`),

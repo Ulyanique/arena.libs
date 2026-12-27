@@ -61,19 +61,24 @@ cross-targets other than `x86_64` + `wasm32`. Options: fetch the official
 
 ### 3. Ship a debugger
 
-**Now:** no `gdb`, `lldb`, `strace`, `ltrace`, `valgrind`. Debugging is limited to
-`-fsanitize=address,undefined`, core dumps and `addr2line`.
-`scripts/doctor.sh` reports `debug with gdb: NO`.
+**Now:** no `gdb`, `lldb`, `strace`, `ltrace`, `valgrind` in the committed
+`vendor/` yet. Debugging on the bare repo is limited to
+`-fsanitize=address,undefined`, core dumps and `addr2line`;
+`scripts/doctor.sh` reports `debug with gdb: NO`. The `debug` profile (`gdb`,
+`libc6-dbg`, `strace`, `ltrace`, `valgrind`, `file`, ~25 MB) is now part of
+`default_profiles` in `tools/fetch/spec.json` and `fetch-all.ps1` defaults.
 
 **Why it hurts:** "test and debug" is an explicit goal of this repo.
 
-**Done when:** `gdb --version` works and `verify.sh` has a `debug` check that
-loads a core file and prints a backtrace.
+**Done when:** the bundle is carried over, `gdb --version` works (note:
+`libpython3.11`/`libc6-dbg` pins may need default graceful mode rather than
+`--strict`), and `verify.sh` has a `debug` check that loads a core file and
+prints a backtrace.
 
-**How:** `py -3 tools\fetch\fetch_deps.py debs --profile debug` on Windows (the
-profile already exists in `spec.json`), then `bundle`. Note `gdb` needs a PTY
-for interactive use; add a `scripts/debug-core.sh` helper for non-interactive
-backtrace extraction.
+**How:** run `tools\fetch\fetch-all.ps1` on Windows (now includes `debug` by
+default; or `py -3 tools\fetch\fetch_deps.py debs --profile debug`), then carry
+the bundle over. Note `gdb` needs a PTY for interactive use; add a
+`scripts/debug-core.sh` helper for non-interactive backtrace extraction.
 
 ### 4. CI that mirrors the VM
 
@@ -161,14 +166,14 @@ installs from PyPI-less tarball or vendored) covering: `display.sh` state machin
    URL. Add `url` + `retrieved_at` columns (derivable from
    `apt-get install --print-uris` on the fetching machine) so any package can be
    re-fetched and verified later.
-10. **Repository weight.** 187 MB in git for binaries that never change. Options:
-    keep as-is (simplest, works offline), or move `vendor/` to release assets +
-    a `scripts/pull-vendor.sh` that downloads from GitHub releases (still
-    allowlisted). Measure clone time on the VM before deciding.
-11. **Machine-readable output everywhere.** `doctor.sh --json` exists; add
-    `verify.sh --json` and `audit-deps.sh --json` (already there) and document a
-    small stable schema so agents can branch on capabilities instead of parsing
-    human text.
+10. **Repository weight.** 237 MB in `vendor/` for binaries that never change.
+    Options: keep as-is (simplest, works offline, and GitHub release assets are
+    blocked on the VM anyway), or move larger stacks into split transfer bundles
+    / PyPI-fetched wheels (`bundle --lean` already drops 360 MB of Rust payloads).
+11. **Machine-readable output everywhere.** ✅ **done**: `doctor.sh --json`,
+    `resources.sh --json`, `audit-deps.sh --json`, `browser.sh check --json`,
+    and `verify.sh --json` (schema v1) are all implemented and documented in
+    [architecture.md](architecture.md#machine-readable-output---json-schemas).
 12. **`--offline` hardening.** Add a `scripts/assert-offline.sh` used by CI to
     fail if any provisioning script references a non-allowlisted host; run the
     suite inside a network namespace with only the allowlist routed.

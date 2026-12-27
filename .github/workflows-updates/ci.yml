@@ -77,10 +77,11 @@ jobs:
       - name: spec.json is valid and documented
         run: |
           python3 - <<'PY'
-          import json, sys
+          import json
           spec = json.load(open("tools/fetch/spec.json"))
-          for key in ("profiles", "rust", "crates", "browser", "node_tools", "stacks"):
+          for key in ("default_profiles", "profiles", "rust", "crates", "browser", "node_tools", "stacks"):
               assert key in spec, f"spec.json lost its {key!r} section"
+          assert "debug" in spec["default_profiles"], "debug should be in default_profiles"
           print("spec.json keys:", ", ".join(spec))
           PY
 
@@ -110,8 +111,16 @@ jobs:
       - name: vendored set audit
         run: scripts/audit-deps.sh | tail -n 20
 
-      - name: verify (build + run every smoke test)
-        run: scripts/verify.sh
+      - name: verify (build + run every smoke test, JSON schema check)
+        run: |
+          scripts/verify.sh --json | python3 - <<'PY'
+          import json, sys
+          d = json.load(sys.stdin)
+          assert d["schema_version"] == 1
+          assert isinstance(d["ok"], bool) and d["ok"]
+          assert d["summary"]["total"] == len(d["checks"]) == 18
+          print("verify --json:", d["summary"])
+          PY
 
       - name: optional network-dependent pieces
         # PyPI and the npm registry are reachable in CI; on the VM they are too.
@@ -169,7 +178,7 @@ jobs:
 
       - name: profiles resolve
         run: |
-          for profile in cpp-base cpp-gui gl display debug pdf; do
+          for profile in default cpp-base cpp-gui gl display debug pdf; do
             python3 tools/fetch/fetch_deps.py debs --profile "$profile" --dry-run \
               | tail -n 4 || echo "profile $profile: resolution needs the network"
           done
