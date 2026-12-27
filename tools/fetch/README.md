@@ -141,6 +141,12 @@ py -3 tools\fetch\fetch_deps.py bundle --split 95
 #   arena-libs-bundle-<stamp>.zip.parts.json
 ```
 
+Already have a single big archive? Cut it without rebuilding:
+
+```powershell
+py -3 tools\fetch\fetch_deps.py split dist\arena-libs-bundle-<stamp>.zip --size 95
+```
+
 On the VM, either with the fetcher (verifies each part, then the whole):
 
 ```bash
@@ -180,6 +186,7 @@ belong on a throwaway branch: 600 MB in history stays 600 MB forever.
 | `github --repo owner/name --pattern '*.zip'` | Downloads release assets (useful for prebuilt binaries). Note: release assets are **blocked on the VM**, so this is a Windows-only capability. |
 | `verify` | Re-checks every file recorded in `manifest/sources.json` against its SHA-256. |
 | `bundle [--split 95]` | Packs everything for the trip to the VM; `--split` also cuts it into committable parts. |
+| `split <archive> --size 95` | Cuts a bundle produced earlier into committable parts. |
 | `join <*.parts.json>` | Reassembles a split bundle, verifying every checksum. |
 | `selftest` | 20 self-checks of the resolver, the index loader, the parser and the split/join round trip. Run it after editing the script. |
 

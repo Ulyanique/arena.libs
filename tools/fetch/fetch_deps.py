@@ -1153,6 +1153,33 @@ def join_parts(manifest_path: Path, out: Path, verify: bool = True) -> Path:
     return out
 
 
+def cmd_split(args) -> int:
+    path = Path(args.archive)
+    if not path.exists():
+        Color.err(f"no such archive: {path}")
+        return 1
+    part_bytes = int(args.size * 1024 * 1024)
+    total = path.stat().st_size
+    Color.head("Splitting bundle")
+    print(f"  archive  : {path}  {human(total)}")
+    if total <= part_bytes and not args.force:
+        Color.ok(f"fits in one {args.size:g} MiB part - nothing to split")
+        return 0
+    entries, manifest_path = split_archive(path, part_bytes)
+    Color.ok(f"{len(entries)} parts of <= {args.size:g} MiB  ({manifest_path.name})")
+    for entry in entries:
+        print(f"    {entry['name']:<58} {human(entry['size'])}")
+    print()
+    print("  Commit the parts, not the archive (dist/ is gitignored -> -f):")
+    print(f"    git add -f {path.name}.part-* {manifest_path.name}")
+    print()
+    print("  On the VM:")
+    print(f"    python3 tools/fetch/fetch_deps.py join {manifest_path.name} --out /tmp/bundle.zip")
+    print("    unzip /tmp/bundle.zip -d ~/arena.libs")
+    print(f"    # or: cat {path.name}.part-* > /tmp/bundle.zip")
+    return 0
+
+
 def cmd_join(args) -> int:
     manifest = Path(args.manifest)
     try:
@@ -1172,7 +1199,7 @@ def cmd_join(args) -> int:
     Color.ok(f"{out}  {human(out.stat().st_size)}")
     print(f"  sha256 : {sha256_file(out)}")
     print()
-    print("  On the VM:")
+    print("  Next:")
     print(f"    unzip {out.name} -d ~/arena.libs")
     print("    cd ~/arena.libs && sudo scripts/bootstrap.sh && scripts/verify.sh")
     return 0
@@ -1634,6 +1661,14 @@ def main(argv: list[str] | None = None) -> int:
                    help="also split into parts of at most MIB (GitHub rejects "
                         "files over 100 MB, so 95 is a safe value)")
     p.set_defaults(func=cmd_bundle)
+
+    p = sub.add_parser("split", help="cut an existing bundle into committable parts")
+    p.add_argument("archive", help="the .zip produced by `bundle`")
+    p.add_argument("--size", type=float, default=95.0, metavar="MIB",
+                   help="max size of one part (default 95, under GitHub's 100 MB)")
+    p.add_argument("--force", action="store_true",
+                   help="split even when the archive already fits in one part")
+    p.set_defaults(func=cmd_split)
 
     p = sub.add_parser("join", help="reassemble a bundle split with --split")
     p.add_argument("manifest", help="*.parts.json, its directory, or the archive name")
