@@ -718,7 +718,7 @@ def cmd_rust(args) -> int:
         return _rust_from_pypi(version, args)
 
     Color.head(f"Rust {version} ({target}) from static.rust-lang.org")
-    base = f"https://static.rust-lang.org/dist"
+    base = "https://static.rust-lang.org/dist"
     failed = []
     for component in components:
         # rust-std is target specific, everything else is host specific.
@@ -1131,6 +1131,10 @@ def cmd_bundle(args) -> int:
             Install on the arena.ai VM:
               unzip {target.name} -d /path/to/arena.libs
               cd /path/to/arena.libs && sudo scripts/bootstrap.sh && scripts/verify.sh
+              sudo scripts/gen-manifest.sh    # records the new .deb checksums
+
+            Move it with the arena.ai file panel or scp - NOT as a GitHub release
+            asset: the VM cannot reach release-assets.githubusercontent.com.
             """))
 
     digest = sha256_file(target)
@@ -1138,10 +1142,21 @@ def cmd_bundle(args) -> int:
     Color.ok(f"{target}  {human(target.stat().st_size)}")
     print(f"  sha256 : {digest}")
     print()
-    print("  Upload it to the VM, or push it as a GitHub release asset:")
-    print(f"    gh release create bundle-{stamp} {target} --repo <owner>/<repo>")
-    print("    # on the VM:")
-    print(f"    gh release download bundle-{stamp} --pattern '*.zip' --repo <owner>/<repo>")
+    print("  Carry it to the VM - any of these works:")
+    print("    * upload it in the arena.ai chat/file panel (it lands in the workspace)")
+    print("    * scp/sftp it from this machine")
+    print("    * push it to a repository the VM can `git clone`")
+    print("  NOT via a GitHub release asset: release-assets.githubusercontent.com is")
+    print("  blocked on the VM, so `gh release download` fails there even though the")
+    print("  upload itself succeeds.")
+    print()
+    print("  On the VM:")
+    print(f"    unzip {target.name} -d ~/arena.libs")
+    print(f"    # no unzip? python3 -m zipfile -e {target.name} ~/arena.libs")
+    print("    cd ~/arena.libs")
+    print("    sudo ./scripts/bootstrap.sh")
+    print("    ./scripts/verify.sh")
+    print("    sudo ./scripts/gen-manifest.sh   # records checksums of the new .deb files")
     return 0
 
 

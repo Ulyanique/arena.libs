@@ -109,7 +109,10 @@ On the VM:
 
 ```bash
 unzip arena-libs-bundle-*.zip -d ~/arena.libs
-cd ~/arena.libs && sudo scripts/bootstrap.sh && scripts/verify.sh
+cd ~/arena.libs
+sudo scripts/bootstrap.sh
+scripts/verify.sh
+sudo scripts/gen-manifest.sh    # records checksums of the newly fetched .deb files
 ```
 
 `bundle` packs `vendor/`, `manifest/`, `scripts/`, `tools/`, `examples/`, `docs/`,
