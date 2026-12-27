@@ -44,11 +44,45 @@ and build `dist\arena-libs-bundle-<stamp>.zip`. Progress is printed as
 | `-DryRun` | resolve and print the plan, download nothing |
 | `-SkipDebs` / `-SkipRust` / `-SkipBundle` / `-SkipVerify` | turn steps off |
 | `-OutDir D:\drop` | put the bundle somewhere else |
+| `-PythonExe "C:\...\python.exe"` | use a specific interpreter when auto-detection fails |
+| `-CheckPython` | print how Python was located (or why not), download nothing |
 
 It needs nothing but **Windows PowerShell 5.1** (or PowerShell 7) and Python
 3.8+. If the execution policy blocks the file, the `-ExecutionPolicy Bypass`
 form above works; a permanent alternative is
 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+### "no usable Python 3.8+ interpreter found"
+
+The script probes, in order: `-PythonExe`, `py -3`, `py`, every path the `py`
+launcher reports (`py -0p`), `python`, `python3`, then the usual install
+directories (`%LOCALAPPDATA%\Programs\Python\Python3*`, `C:\Python3*`,
+`%ProgramFiles%\Python3*`, Anaconda/Miniconda) — and prints what each attempt
+returned. A `python.exe` that opens the Microsoft Store is detected and skipped
+(it is a 0-byte app-execution alias, not an interpreter).
+
+```powershell
+# what does Windows think is installed?
+where.exe py ; where.exe python ; py -0p
+
+# what does the script see?
+powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1 -CheckPython
+```
+
+| Diagnosis line | Meaning | Fix |
+|---|---|---|
+| `not found on PATH` | nothing installed / no PATH entry | `winget install --id Python.Python.3.12 -e`, then open a new terminal |
+| `Microsoft Store app-alias stub` | a Store alias shadows the real launcher | Settings → Apps → Advanced app settings → App execution aliases → turn off `python.exe` and `python3.exe` |
+| `exit code 9009` | same stub, run as `python` | same as above |
+| `exit code 1: ... Microsoft Visual C++ ...` | broken interpreter | reinstall Python |
+| `Python 2.7 is too old` | ancient interpreter first on PATH | use `-PythonExe` with a 3.x path |
+
+If the interpreter lives somewhere odd, skip detection entirely:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1 ^
+    -PythonExe "C:\Users\you\AppData\Local\Programs\Python\Python312\python.exe"
+```
 
 Re-running is safe: finished files are skipped, and an interrupted download
 resumes with the same command. The manual equivalents are in section 1.

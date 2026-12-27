@@ -52,6 +52,13 @@
 .PARAMETER LockFile
     Path to a Cargo.lock whose crates should be downloaded too.
 
+.PARAMETER PythonExe
+    Full path to python.exe, if auto-detection cannot find one (e.g. a store
+    install or a non-standard location).
+
+.PARAMETER CheckPython
+    Only report how Python was located (or why it was not), then exit.
+
 .PARAMETER OutDir
     Where to put the bundle (default: <repo>\dist).
 
@@ -80,7 +87,9 @@ param(
     [string]$RustVersion,
     [string]$RustSource = 'pypi',
     [string]$LockFile,
-    [string]$OutDir
+    [string]$OutDir,
+    [string]$PythonExe,
+    [switch]$CheckPython
 )
 
 $ErrorActionPreference = 'Stop'
@@ -109,55 +118,210 @@ if (-not (Test-Path -LiteralPath $fetchScript)) {
 }
 
 # ------------------------------------------------------------------- python --
-function Get-PythonCommand {
-    $candidates = @(
-        @('py', '-3'),
-        @('python'),
-        @('python3')
-    )
-    foreach ($candidate in $candidates) {
-        $exe = $candidate[0]
-        $prefix = @()
-        if ($candidate.Count -gt 1) {
-            $prefix = $candidate[1..($candidate.Count - 1)]
+# Finding Python on Windows is harder than it looks: the `python` on PATH is
+# often the Microsoft Store app-alias stub (a 0-byte reparse point that opens
+# the Store and exits 9009), while the real interpreter sits in
+# %LOCALAPPDATA%\Programs\Python\PythonXY and is only reachable through `py`.
+# So: try the launcher first, ask it what it knows, then probe the usual
+# install directories, and report what happened for every candidate.
+function Get-PythonCandidates {
+    param([string]$Explicit)
+
+    $raw = New-Object System.Collections.ArrayList
+    if ($Explicit) { [void]$raw.Add(@($Explicit)) }
+
+    [void]$raw.Add(@('py', '-3'))
+    [void]$raw.Add(@('py'))
+
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        if (Get-Command py -ErrorAction SilentlyContinue) {
+            foreach ($line in (& py '-0p' 2>&1)) {
+                $found = [regex]::Match("$line", '([A-Za-z]:\\[^"\r\n]*?python\.exe)')
+                if ($found.Success) { [void]$raw.Add(@($found.Groups[1].Value)) }
+            }
         }
-        if (-not (Get-Command $exe -ErrorAction SilentlyContinue)) {
-            continue
-        }
-        $callArgs = @()
-        $callArgs += $prefix
-        $callArgs += @('-c', 'import sys; print("%d.%d" % sys.version_info[:2])')
-        $version = $null
-        try {
-            $version = (& $exe @callArgs 2>$null | Select-Object -Last 1)
-        } catch {
-            continue
-        }
-        if ($LASTEXITCODE -ne 0 -or -not $version) {
-            continue
-        }
-        $version = ([string]$version).Trim()
-        $parts = $version.Split('.')
-        if ([int]$parts[0] -lt 3 -or ([int]$parts[0] -eq 3 -and [int]$parts[1] -lt 8)) {
-            Write-Warning ("$exe reports Python $version; 3.8 or newer is required.")
-            continue
-        }
-        return [pscustomobject]@{
-            Exe     = $exe
-            Prefix  = $prefix
-            Version = $version
+    } catch {
+        # no launcher: the directory probe below still applies
+    }
+    $ErrorActionPreference = $oldEap
+
+    [void]$raw.Add(@('python'))
+    [void]$raw.Add(@('python3'))
+
+    $patterns = @()
+    if ($env:LOCALAPPDATA) {
+        $patterns += (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python3*\python.exe')
+    }
+    if ($env:ProgramFiles) {
+        $patterns += (Join-Path $env:ProgramFiles 'Python3*\python.exe')
+    }
+    if (${env:ProgramFiles(x86)}) {
+        $patterns += (Join-Path ${env:ProgramFiles(x86)} 'Python3*\python.exe')
+    }
+    $patterns += 'C:\Python3*\python.exe'
+    # Conda/Miniconda are common on developer machines and never register with
+    # the py launcher.
+    foreach ($root in @($env:USERPROFILE, $env:LOCALAPPDATA, $env:ProgramData)) {
+        if (-not $root) { continue }
+        $patterns += (Join-Path $root 'anaconda3\python.exe')
+        $patterns += (Join-Path $root 'miniconda3\python.exe')
+        $patterns += (Join-Path $root 'anaconda3\envs\*\python.exe')
+        $patterns += (Join-Path $root 'miniconda3\envs\*\python.exe')
+    }
+    foreach ($pattern in $patterns) {
+        foreach ($file in (Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue |
+                           Sort-Object -Property FullName -Descending)) {
+            [void]$raw.Add(@($file.FullName))
         }
     }
-    return $null
+
+    $unique = New-Object System.Collections.ArrayList
+    $seen = @{}
+    foreach ($call in $raw) {
+        $key = ($call -join ' ')
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        [void]$unique.Add($call)
+    }
+    return ,$unique
 }
 
-$py = Get-PythonCommand
+function Test-PythonCall {
+    param([object[]]$Call)
+
+    $exe = [string]$Call[0]
+    $prefix = @()
+    if ($Call.Count -gt 1) { $prefix = @($Call[1..($Call.Count - 1)]) }
+
+    $probe = [pscustomobject]@{
+        Command = ($exe + ' ' + ($prefix -join ' ')).Trim()
+        Path    = ''
+        Ok      = $false
+        Version = ''
+        Detail  = ''
+    }
+
+    $cmd = Get-Command $exe -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source) { $probe.Path = [string]$cmd.Source }
+    if (-not $cmd) {
+        $probe.Detail = 'not found (PATH lookup and given path)'
+        return $probe
+    }
+    if ($probe.Path -like '*\WindowsApps\*') {
+        $probe.Detail = 'Microsoft Store app-alias stub, not a real interpreter'
+        return $probe
+    }
+
+    $probeArgs = @()
+    $probeArgs += $prefix
+    $probeArgs += @('-c', 'import sys; print(str(sys.version_info[0]) + "." + str(sys.version_info[1]))')
+
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $code = -1
+    $text = ''
+    try {
+        $out = & $exe @probeArgs 2>&1
+        $code = $LASTEXITCODE
+        $text = ((@($out) | ForEach-Object { "$_" }) -join ' ').Trim()
+    } catch {
+        $ErrorActionPreference = $oldEap
+        $probe.Detail = 'could not start: ' + $_.Exception.Message
+        return $probe
+    }
+    $ErrorActionPreference = $oldEap
+
+    if ($code -ne 0) {
+        $detail = 'exit code ' + $code
+        if ($text) { $detail = $detail + ': ' + $text }
+        $probe.Detail = $detail
+        return $probe
+    }
+
+    $match = [regex]::Match($text, '([0-9]+)\.([0-9]+)')
+    if (-not $match.Success) {
+        $probe.Detail = 'unexpected output: ' + $text
+        return $probe
+    }
+    $major = [int]$match.Groups[1].Value
+    $minor = [int]$match.Groups[2].Value
+    if (($major -lt 3) -or (($major -eq 3) -and ($minor -lt 8))) {
+        $probe.Detail = 'Python ' + $major + '.' + $minor + ' is too old (3.8+ required)'
+        return $probe
+    }
+
+    $probe.Ok = $true
+    $probe.Version = ([string]$major) + '.' + ([string]$minor)
+    $probe.Detail = 'ok'
+    return $probe
+}
+
+$py = $null
+$pythonDiagnostics = New-Object System.Collections.ArrayList
+foreach ($candidate in (Get-PythonCandidates -Explicit $PythonExe)) {
+    $result = Test-PythonCall -Call $candidate
+    [void]$pythonDiagnostics.Add($result)
+    if (-not $result.Ok) { continue }
+    $prefix = @()
+    if ($candidate.Count -gt 1) { $prefix = @($candidate[1..($candidate.Count - 1)]) }
+    $py = [pscustomobject]@{
+        Exe     = [string]$candidate[0]
+        Prefix  = $prefix
+        Version = $result.Version
+        Path    = $result.Path
+        Label   = $result.Command
+    }
+    break
+}
+
 if (-not $py) {
-    Write-Host ""
-    Write-Host "ERROR: no usable Python 3.8+ interpreter found." -ForegroundColor Red
-    Write-Host "       Install it with:  winget install Python.Python.3.12"
-    Write-Host "       or from https://www.python.org/downloads/windows/ (tick 'Add python.exe to PATH')."
+    Write-Host ''
+    Write-Host 'ERROR: no usable Python 3.8+ interpreter found.' -ForegroundColor Red
+    Write-Host ''
+    Write-Host '  What was tried:' -ForegroundColor Yellow
+    foreach ($item in $pythonDiagnostics) {
+        Write-Host ('    {0,-34} {1}' -f $item.Command, $item.Detail) -ForegroundColor DarkGray
+        if ($item.Path) {
+            Write-Host ('    {0,-34} -> {1}' -f '', $item.Path) -ForegroundColor DarkGray
+        }
+    }
+    Write-Host ''
+    Write-Host '  Fix one of these, then re-run the same command:' -ForegroundColor Cyan
+    Write-Host '    1. see what Windows thinks is installed:'
+    Write-Host '         where.exe py ; where.exe python ; py -0p'
+    Write-Host '    2. install Python 3.12 with the launcher and PATH:'
+    Write-Host '         winget install --id Python.Python.3.12 -e'
+    Write-Host '       (or https://www.python.org/downloads/windows/ , tick "Add python.exe to PATH")'
+    Write-Host '    3. if python.exe opens the Microsoft Store, disable the alias:'
+    Write-Host '         Settings > Apps > Advanced app settings > App execution aliases'
+    Write-Host '         -> turn OFF python.exe and python3.exe'
+    Write-Host '    4. or name the interpreter yourself:'
+    Write-Host '         powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1'
+    Write-Host '             -PythonExe "C:\Users\<you>\AppData\Local\Programs\Python\Python312\python.exe"'
+    Write-Host ''
+    Write-Host ('  host: PowerShell ' + $PSVersionTable.PSVersion.ToString() +
+               ', ' + [System.Environment]::OSVersion.VersionString)
     exit 1
+}
+
+if ($CheckPython) {
+    Write-Host ''
+    Write-Host 'Python detection' -ForegroundColor Cyan
+    foreach ($item in $pythonDiagnostics) {
+        $mark = 'skip'
+        if ($item.Ok) { $mark = 'USE ' }
+        Write-Host ('  {0} {1,-34} {2}' -f $mark, $item.Command, $item.Detail) -ForegroundColor DarkGray
+        if ($item.Path) {
+            Write-Host ('       {0,-34} -> {1}' -f '', $item.Path) -ForegroundColor DarkGray
+        }
+    }
+    Write-Host ''
+    Write-Host ('  chosen: ' + $py.Path + '  (Python ' + $py.Version + ')') -ForegroundColor Green
+    Write-Host '  nothing was downloaded; drop -CheckPython to run the real thing'
+    Write-Host ''
+    exit 0
 }
 
 # ---------------------------------------------------------------- pester-free helpers --
@@ -234,7 +398,7 @@ try {
     Write-Host ""
     Write-Host "arena.libs :: fetch-all" -ForegroundColor Cyan
     Write-Host ("  repo    : " + $repoRoot)
-    Write-Host ("  python  : " + $py.Exe + " " + ($py.Prefix -join ' ') + "  (" + $py.Version + ")")
+    Write-Host ("  python  : " + $py.Version + "  " + $py.Path)
     Write-Host ("  mode    : " + $modeText)
     if (-not $SkipDebs) {
         Write-Host ("  debs    : " + ($debsProfiles -join ', '))
