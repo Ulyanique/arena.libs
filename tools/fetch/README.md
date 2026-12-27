@@ -163,7 +163,51 @@ sha256sum /tmp/bundle.zip        # compare with <name>.zip.sha256
 ```
 
 `dist/` is gitignored, so committing the parts needs `git add -f`, and they
-belong on a throwaway branch: 600 MB in history stays 600 MB forever.
+belong in a **throwaway repository** — 600 MB in history stays 600 MB forever:
+
+```powershell
+mkdir C:\src\carry ; cd C:\src\carry ; git init -b main
+copy ..\arena.libs\dist\arena-libs-bundle-*.zip.part-* .
+copy ..\arena.libs\dist\arena-libs-bundle-*.zip.parts.json .
+git add -A ; git commit -m "bundle parts"
+git remote add origin https://github.com/<you>/arena-carry.git
+git push -u origin main          # 7 x ~95 MB; push one part per commit if the link is slow
+```
+
+```bash
+# on the VM, then delete the repository - nothing stays anywhere
+git clone --depth 1 https://github.com/<you>/arena-carry /tmp/carry
+cd ~/arena.libs && python3 tools/fetch/fetch_deps.py join /tmp/carry/*.parts.json --out /tmp/bundle.zip
+```
+
+### Collapsing a repository to a single commit
+
+To replace all history with one commit that holds the current tree (verified on
+a clone: 14 commits → 1, `git diff` against the old head is empty):
+
+```bash
+git branch backup-before-squash          # local safety net
+git checkout --orphan clean
+git add -A
+git commit -m "arena.libs: current state"
+git branch -M main                       # rename the orphan to the target name
+git push --force-with-lease origin main
+git remote remove origin                 # only then do old objects become collectable
+git reflog expire --expire=now --all && git gc --prune=now
+```
+
+Caveats worth knowing before running it:
+
+- force-pushing a PR branch keeps the PR open but rewrites its commits — earlier
+  review comments become "outdated"; the PR shows one commit;
+- GitHub keeps the unreachable blobs for a while (`git gc` locally does not
+  shrink the server); the only complete purge is deleting and recreating the
+  repository, or asking GitHub support;
+- squashing does **not** make a big repository small: the size here is the
+  content (`vendor/` ~476 MB → ~237 MB packed), not the commit count. To get
+  smaller, drop files from the tree, not commits from the history —
+  `git filter-repo --path dist/ --invert-paths` removes a path from every
+  commit (`pip install git-filter-repo`).
 
 > Keep the checkout short: `C:\src\arena.libs`, not
 > `C:\Users\Your.Name\Documents\Projects\…`. Windows still hits `MAX_PATH` when
