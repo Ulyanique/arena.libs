@@ -2092,13 +2092,6 @@
     "arch": "all",
     "suite": "bookworm"
   },
-  "rustc-1.97.0-x86_64-unknown-linux-gnu.tar.xz": {
-    "url": "https://static.rust-lang.org/dist/rustc-1.97.0-x86_64-unknown-linux-gnu.tar.xz",
-    "sha256": "0a8787303c88b018af61b5c53a0c7024d516d175e623eeab35a35eab11dbcad0",
-    "size": 81045896,
-    "kind": "toolchain",
-    "recorded_by": "tools/vendor_sources.py"
-  },
   "scrot_1.8.1-1_amd64.deb": {
     "url": "https://snapshot.debian.org/archive/debian/20260610T000000Z/pool/main/s/scrot/scrot_1.8.1-1_amd64.deb",
     "sha256": "add2c552d6e38c8851c2c707c8f875d377a1eb32ed67cf29331128f616408b8e",

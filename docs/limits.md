@@ -141,7 +141,7 @@ same 20.3 GB filesystem (9.4 GB used on a provisioned box, ~10.6 GB free).
 |---|---|
 | Debian 12 base + packages | ~3 GB |
 | `/opt/arena/libs` (rust 0.9 GB, pytools 0.6 GB, runtimes 0.4 GB, node 0.3 GB, cmake 0.2 GB, browser 0.1 GB) | ~2.6 GB |
-| repository with `vendor/` (221 `.deb` + toolchains + Rust wheels + crates) | ~0.6 GB (~1.2 GB with `.git`) |
+| repository with `vendor/` (221 `.deb` + toolchains + Rust wheels + crates) | ~0.5 GB (~1.1 GB with `.git`) |
 | one `dist/arena-libs-bundle-*.zip` | ~236 MB |
 | Rust toolchain wheels, if kept | ~283 MB |
 

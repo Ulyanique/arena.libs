@@ -128,7 +128,10 @@ install_pypi() {
     jre="$(find "$RUNTIME_VENV" -maxdepth 6 -type d -name 'java-runtime' 2>/dev/null | head -n1)"
     if [ -n "$jre" ]; then
         as_root ln -sfn "$jre" "$ARENA_PREFIX/jdk"
-        ok "JAVA_HOME candidate: $ARENA_PREFIX/jdk -> $jre"
+        for tool in java jshell keytool; do
+            [ -x "$jre/bin/$tool" ] && as_root ln -sf "$jre/bin/$tool" "$ARENA_BIN_LINK_DIR/$tool"
+        done
+        ok "JAVA_HOME candidate: $ARENA_PREFIX/jdk -> $jre (linked java)"
         if [ ! -x "$jre/bin/javac" ]; then
             warn "this JRE has no javac - compile Java with vendor/stacks/jdk (scripts/install-runtimes.sh --vendor)"
         fi
@@ -199,6 +202,9 @@ EOF
         rm -rf "$ARENA_STACK_DIR/jdk"
         mkdir -p "$ARENA_STACK_DIR/jdk"
         tar xzf "$archive" -C "$ARENA_STACK_DIR/jdk" --strip-components=1
+        for tool in java javac jar jshell; do
+            [ -x "$ARENA_STACK_DIR/jdk/bin/$tool" ] && as_root ln -sf "$ARENA_STACK_DIR/jdk/bin/$tool" "$ARENA_BIN_LINK_DIR/$tool"
+        done
         if [ -x "$ARENA_STACK_DIR/jdk/bin/javac" ]; then
             ok "javac -> $ARENA_STACK_DIR/jdk/bin ($("$ARENA_STACK_DIR/jdk/bin/javac" -version 2>&1))"
         else

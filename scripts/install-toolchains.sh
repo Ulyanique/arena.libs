@@ -3,10 +3,11 @@
 # and expose their binaries on PATH.
 #
 #   cmake  3.31.12  -> $ARENA_PREFIX/cmake    (cmake, ctest, cpack)
-#   rustc  1.97.0   -> $ARENA_PREFIX/rustc    (rustc, rustdoc; std may be absent)
 #   pdfium 152.0    -> $ARENA_PREFIX/pdfium   (headers + libpdfium.so + CMake config)
 #
-# Usage: scripts/install-toolchains.sh [--only cmake|rust|pdfium] [--force]
+# Rust is handled separately by scripts/install-rust.sh.
+#
+# Usage: scripts/install-toolchains.sh [--only cmake|pdfium|rust] [--force]
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
@@ -16,7 +17,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --only)  ONLY="$2"; shift 2 ;;
         --force) FORCE=1; shift ;;
-        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
 done
@@ -24,7 +25,6 @@ done
 require_x86_64
 mkdir_state
 CMAKE_TB="$VENDOR_TOOLCHAIN_DIR/cmake-3.31.12-linux-x86_64.tar.gz"
-RUST_TB="$VENDOR_TOOLCHAIN_DIR/rustc-1.97.0-x86_64-unknown-linux-gnu.tar.xz"
 PDFIUM_TB="$VENDOR_TOOLCHAIN_DIR/pdfium-linux-x64.tgz"
 
 link_bin() {
@@ -61,38 +61,13 @@ install_cmake() {
     ok "$("$ARENA_PREFIX/cmake/bin/cmake" --version | head -n1)"
 }
 
-# --- rustc ------------------------------------------------------------------
+# --- rustc (legacy cleanup / explicit delegation) ---------------------------
 install_rust() {
-    head1 "Rust"
-    [ -f "$RUST_TB" ] || { warn "missing $RUST_TB"; return 0; }
-    if [ -x "$ARENA_PREFIX/rustc/bin/rustc" ] && [ "$FORCE" -eq 0 ]; then
-        ok "already installed: $("$ARENA_PREFIX/rustc/bin/rustc" --version)"
-    else
-        info "extracting $(basename "$RUST_TB")"
-        local tmp; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' RETURN
-        tar xJf "$RUST_TB" -C "$tmp"
-        local src; src="$(find "$tmp" -maxdepth 2 -name install.sh -printf '%h\n' | head -n1)"
-        [ -n "$src" ] || { err "install.sh not found in rustc tarball"; return 0; }
-        as_root mkdir -p "$ARENA_PREFIX/rustc"
-        # rust-installer is the supported path: it handles lib/ layout for us.
-        ( cd "$src" && as_root ./install.sh --prefix="$ARENA_PREFIX/rustc" \
-              --components=rustc --disable-ldconfig --verbose ) 2>&1 | tail -n 5
-        link_bin "$ARENA_PREFIX/rustc/bin/rustc" rustc
-        link_bin "$ARENA_PREFIX/rustc/bin/rustdoc" rustdoc
+    # Clean up broken symlinks from earlier legacy rustc-only installs.
+    if [ -L "$ARENA_BIN_LINK_DIR/rustdoc" ] && [ ! -e "$ARENA_BIN_LINK_DIR/rustdoc" ]; then
+        as_root rm -f "$ARENA_BIN_LINK_DIR/rustdoc" || true
     fi
-
-    # Honest capability check: without libstd, rustc can only build no_std code.
-    local rlibs; rlibs="$(find "$ARENA_PREFIX/rustc/lib/rustlib" -name 'libstd-*.rlib' 2>/dev/null | head -n1)"
-    if [ -z "$rlibs" ]; then
-        warn "libstd is NOT present in this toolchain: 'rustc hello.rs' will fail with E0463"
-        warn "only no_std/core crates can be compiled. Fix with:"
-        warn "  scripts/fetch-vendor.sh --rust     (downloads rust-std + cargo, needs network)"
-    else
-        ok "libstd present, rustc can build normal binaries"
-    fi
-    if ! have cargo; then
-        warn "cargo is not installed (not part of the vendored rustc component)"
-    fi
+    "$REPO_ROOT/scripts/install-rust.sh"
 }
 
 # --- pdfium -----------------------------------------------------------------
@@ -127,13 +102,16 @@ case "$ONLY" in
     cmake)   install_cmake ;;
     rust)    install_rust ;;
     pdfium)  install_pdfium ;;
-    all)     install_cmake; install_rust; install_pdfium ;;
+    all)     install_cmake; install_pdfium
+             if [ -L "$ARENA_BIN_LINK_DIR/rustdoc" ] && [ ! -e "$ARENA_BIN_LINK_DIR/rustdoc" ]; then
+                 as_root rm -f "$ARENA_BIN_LINK_DIR/rustdoc" || true
+             fi
+             ;;
     *)       die "unknown --only value: $ONLY" ;;
 esac
 
 head1 "Summary"
 printf '  prefix : %s\n' "$ARENA_PREFIX"
 printf '  cmake  : %s\n' "$(version_of cmake --version)"
-printf '  rustc  : %s\n' "$(version_of rustc --version)"
 [ -f "$ARENA_PREFIX/pdfium/lib/libpdfium.so" ] && printf '  pdfium : %s\n' \
     "$(awk -F= '{printf "%s%s", (NR==1?"":"."), $2}' "$ARENA_PREFIX/pdfium/VERSION" 2>/dev/null)"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One-shot provisioning of a fresh arena.ai VM from this repository.
 #
-#   sudo scripts/bootstrap.sh                 # everything, graceful mode
+#   sudo scripts/bootstrap.sh                 # vendored offline pieces, graceful mode
+#   sudo scripts/bootstrap.sh --online        # also install PyPI + npm pieces (Go, browser, bun/deno, zig)
 #   sudo scripts/bootstrap.sh --strict        # refuse to force any dependency
 #   scripts/bootstrap.sh --check              # only verify, change nothing
 #
@@ -13,7 +14,8 @@
 #      plus the self-contained Xvfb builds        -> scripts/install-xvfb-static.sh
 #   5. installs Rust when a payload is present   -> scripts/install-rust.sh
 #   6. writes /etc/profile.d/arena-libs.sh and $ARENA_PREFIX/env.sh
-#   7. prints a capability report                -> scripts/doctor.sh
+#   7. (with --online) runs provision-online.sh  -> scripts/provision-online.sh
+#   8. prints a capability report                -> scripts/doctor.sh
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
@@ -24,17 +26,19 @@ SKIP_RUST=0
 CHECK_ONLY=0
 VERIFY_SUMS=0
 FORCE_TOOLS=0
+ONLINE=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --strict)          STRICT=1 ;;
-        --skip-debs)       SKIP_DEBS=1 ;;
-        --skip-toolchains) SKIP_TOOLS=1 ;;
-        --skip-rust)       SKIP_RUST=1 ;;
-        --check)           CHECK_ONLY=1 ;;
+        --strict)           STRICT=1 ;;
+        --skip-debs)        SKIP_DEBS=1 ;;
+        --skip-toolchains)  SKIP_TOOLS=1 ;;
+        --skip-rust)        SKIP_RUST=1 ;;
+        --online)           ONLINE=1 ;;
+        --check)            CHECK_ONLY=1 ;;
         --verify-checksums) VERIFY_SUMS=1 ;;
-        --force)           FORCE_TOOLS=1 ;;
-        -h|--help)         sed -n '2,22p' "$0"; exit 0 ;;
+        --force)            FORCE_TOOLS=1 ;;
+        -h|--help)          sed -n '2,23p' "$0"; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
     shift
@@ -127,7 +131,16 @@ as_root mkdir -p "$ARENA_PREFIX"
 as_root cp "$REPO_ROOT/scripts/env.sh" "$ARENA_PREFIX/env.sh"
 ok "wrote $ARENA_PREFIX/env.sh (source it from non-login shells)"
 
-# --- 5. Capability report ---------------------------------------------------
+# --- 5. Online additions (optional) -----------------------------------------
+if [ "$ONLINE" = "1" ]; then
+    online_args=()
+    if [ "$SKIP_RUST" = "1" ] || { [ -x "$ARENA_PREFIX/rust/prefix/bin/rustc" ] && [ -x "$ARENA_PREFIX/rust/prefix/bin/cargo" ]; }; then
+        online_args+=(--skip-rust)
+    fi
+    "$REPO_ROOT/scripts/provision-online.sh" "${online_args[@]}" || warn "online provisioning had problems"
+fi
+
+# --- 6. Capability report ---------------------------------------------------
 "$REPO_ROOT/scripts/doctor.sh" || true
 
 head1 "Next steps"

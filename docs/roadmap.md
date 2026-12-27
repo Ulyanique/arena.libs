@@ -160,11 +160,11 @@ installs from PyPI-less tarball or vendored) covering: `display.sh` state machin
    URL. Add `url` + `retrieved_at` columns (derivable from
    `apt-get install --print-uris` on the fetching machine) so any package can be
    re-fetched and verified later.
-10. **Repository weight.** 587 MB in `vendor/` (283 MB Rust wheels + 134 MB
-    `.deb`s + 171 MB toolchains; and the unused 78 MB compiler-only `rustc-1.97.0`
-    tarball could also be pruned once confirmed nothing calls it). Options: keep
-    as-is (simplest, 100% offline; GitHub release assets are blocked on the VM),
-    or drop `rust-pypi/` from git and fetch it from PyPI on the VM (`bundle --lean`
+10. **Repository weight.** 510 MB in `vendor/` (283 MB Rust wheels + 134 MB
+    `.deb`s + 94 MB CMake/PDFium/static Xvfb; the legacy 78 MB compiler-only
+    `rustc-1.97.0` tarball has been removed). Options: keep as-is (simplest,
+    100% offline; GitHub release assets are blocked on the VM), or drop
+    `rust-pypi/` from git and fetch it from PyPI on the VM (`bundle --lean`
     already keeps transfer bundles small).
 11. **Machine-readable output everywhere.** ✅ **done**: `doctor.sh --json`,
     `resources.sh --json`, `audit-deps.sh --json`, `browser.sh check --json`,

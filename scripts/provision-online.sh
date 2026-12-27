@@ -42,7 +42,7 @@ trap 'warn "step failed - continuing (see the message above)"' ERR
 
 [ "$SKIP_PYTOOLS" = "0" ] && {
     step "PyPI tools (ninja, meson, pytest, ruff, zig, ...)"
-    "$REPO_ROOT/scripts/install-pytools.sh" --profile zig || warn "pytools: partial"
+    "$REPO_ROOT/scripts/install-pytools.sh" --profile all || warn "pytools: partial"
 }
 
 [ "$SKIP_RUST" = "0" ] && {
@@ -71,6 +71,6 @@ head1 "Summary"
 head1 "Next"
 cat <<EOF
   source $ARENA_PREFIX/env.sh
-  scripts/verify.sh                 # 18 checks: build, run, render, screenshot
+  scripts/verify.sh                 # 19 checks: build, run, render, debug, screenshot
   docs/stack.md                     # per-stack recipes
 EOF

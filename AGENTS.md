@@ -17,15 +17,16 @@ verify : scripts/verify.sh (19 checks, PASS/FAIL/SKIP with reasons)
 ```bash
 git clone https://github.com/Ulyanique/arena.libs.git
 cd arena.libs
-sudo scripts/bootstrap.sh            # vendored .debs + cmake + pdfium + static Xvfb + Rust
+sudo scripts/bootstrap.sh --online   # vendored .debs/toolchains/Rust + PyPI/npm (or `make setup`)
 source /opt/arena/libs/env.sh        # PATH, JAVA_HOME, GOPROXY, browser libs
 scripts/doctor.sh                    # capabilities, live
-scripts/verify.sh                    # prove it: build + run + render (--json supported)
+scripts/verify.sh                    # prove it: build + run + render + debug (--json supported)
 make preflight                       # manifest-check + audit + selftest + verify + resources
 ```
 
-`bootstrap.sh` is offline. Everything below uses the two hosts the VM *can*
-reach — **PyPI** and the **npm registry** — so it needs no bundle either:
+`bootstrap.sh` alone is strictly offline (`make bootstrap`). Passing `--online`
+runs `scripts/provision-online.sh` right afterward using the two hosts the VM
+*can* reach — **PyPI** and the **npm registry** — or you can run each piece individually:
 
 ```bash
 sudo scripts/install-rust.sh --source pypi --download    # rustc, cargo, clippy, rustfmt, libstd

@@ -24,6 +24,7 @@ SOURCE="auto"
 PREFIX="$ARENA_PREFIX/rust"
 DOWNLOAD=0
 LINK=1
+FORCE=0
 VERSION=""
 WHEELS=""
 
@@ -35,6 +36,7 @@ while [ $# -gt 0 ]; do
         --download) DOWNLOAD=1; shift ;;
         --wheels)   WHEELS="$2"; SOURCE="pypi"; shift 2 ;;
         --no-link)  LINK=0; shift ;;
+        --force)    FORCE=1; shift ;;
         -h|--help)  sed -n '2,21p' "$0"; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
@@ -81,36 +83,52 @@ fi
 
 case "$SOURCE" in
     pypi)
-        if ! ls "$PY_WHEELS"/arena_rust_toolchain*.whl >/dev/null 2>&1; then
-            [ "$DOWNLOAD" = "1" ] || die "no wheels in $PY_WHEELS (use --download to fetch them)"
-            info "downloading arena-rust-toolchain wheels from PyPI"
-            mkdir -p "$PY_WHEELS"
-            # The repo's own fetcher first: stdlib only, no pip, and it records
-            # checksums in manifest/sources.json. pip3 is the fallback for a
-            # custom --wheels directory (the fetcher always writes to vendor/).
-            fetch_args=(rust --source pypi)
-            [ -n "$VERSION" ] && fetch_args+=(--version "$VERSION")
-            if [ "$PY_WHEELS" = "$VENDOR_TOOLCHAIN_DIR/rust-pypi" ] \
-               && python3 "$REPO_ROOT/tools/fetch/fetch_deps.py" "${fetch_args[@]}"; then
-                ok "wheels in $PY_WHEELS"
-            else
-                have pip3 || die "cannot download the wheels: fetcher failed and no pip3"
-                spec="arena-rust-toolchain[all]"
-                [ -n "$VERSION" ] && spec="arena-rust-toolchain[all]==$VERSION"
-                pip3 download --no-input -q -d "$PY_WHEELS" "$spec" \
-                    || die "pip download failed (see docs/offline-recipes.md)"
-                ok "wheels in $PY_WHEELS"
+        if [ "$FORCE" -eq 0 ] && [ -x "$PREFIX/prefix/bin/rustc" ] && [ -x "$PREFIX/prefix/bin/cargo" ] \
+           && [ -n "$(find "$PREFIX/prefix/lib/rustlib" -name 'libstd-*.rlib' -print -quit 2>/dev/null)" ]; then
+            RUST_BIN="$PREFIX/prefix/bin"
+            ok "already installed: $("$RUST_BIN/rustc" --version) (use --force to reinstall)"
+            if [ "$LINK" = "1" ]; then
+                for tool in rustc cargo clippy-driver cargo-clippy rustfmt cargo-fmt; do
+                    [ -x "$RUST_BIN/$tool" ] || continue
+                    if [ -w "$ARENA_BIN_LINK_DIR" ]; then
+                        ln -sf "$RUST_BIN/$tool" "$ARENA_BIN_LINK_DIR/$tool"
+                    else
+                        as_root ln -sf "$RUST_BIN/$tool" "$ARENA_BIN_LINK_DIR/$tool"
+                    fi
+                done
             fi
-        fi
+        else
+            if ! ls "$PY_WHEELS"/arena_rust_toolchain*.whl >/dev/null 2>&1; then
+                [ "$DOWNLOAD" = "1" ] || die "no wheels in $PY_WHEELS (use --download to fetch them)"
+                info "downloading arena-rust-toolchain wheels from PyPI"
+                mkdir -p "$PY_WHEELS"
+                # The repo's own fetcher first: stdlib only, no pip, and it records
+                # checksums in manifest/sources.json. pip3 is the fallback for a
+                # custom --wheels directory (the fetcher always writes to vendor/).
+                fetch_args=(rust --source pypi)
+                [ -n "$VERSION" ] && fetch_args+=(--version "$VERSION")
+                if [ "$PY_WHEELS" = "$VENDOR_TOOLCHAIN_DIR/rust-pypi" ] \
+                   && python3 "$REPO_ROOT/tools/fetch/fetch_deps.py" "${fetch_args[@]}"; then
+                    ok "wheels in $PY_WHEELS"
+                else
+                    have pip3 || die "cannot download the wheels: fetcher failed and no pip3"
+                    spec="arena-rust-toolchain[all]"
+                    [ -n "$VERSION" ] && spec="arena-rust-toolchain[all]==$VERSION"
+                    pip3 download --no-input -q -d "$PY_WHEELS" "$spec" \
+                        || die "pip download failed (see docs/offline-recipes.md)"
+                    ok "wheels in $PY_WHEELS"
+                fi
+            fi
 
-        info "installing from $(find "$PY_WHEELS" -name '*.whl' | wc -l) wheel(s)"
-        link_args=()
-        [ "$LINK" = "1" ] && link_args=(--link-dir "$ARENA_BIN_LINK_DIR")
-        as_root python3 "$REPO_ROOT/tools/rust_toolchain.py" install \
-            --wheels "$PY_WHEELS" \
-            --prefix "$PREFIX" \
-            "${link_args[@]}"
-        RUST_BIN="$PREFIX/prefix/bin"
+            info "installing from $(find "$PY_WHEELS" -name '*.whl' | wc -l) wheel(s)"
+            link_args=()
+            [ "$LINK" = "1" ] && link_args=(--link-dir "$ARENA_BIN_LINK_DIR")
+            as_root python3 "$REPO_ROOT/tools/rust_toolchain.py" install \
+                --wheels "$PY_WHEELS" \
+                --prefix "$PREFIX" \
+                "${link_args[@]}"
+            RUST_BIN="$PREFIX/prefix/bin"
+        fi
         ;;
     sealed)
         tmp="$(mktemp -d)"

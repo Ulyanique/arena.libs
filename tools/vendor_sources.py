@@ -42,7 +42,6 @@ TOOLCHAIN_URLS = {
     "pdfium-": "https://storage.googleapis.com/chrome-for-testing-public/{version}/linux64/pdfium-linux64.zip",
     "xvfb-static-glx-": "built by Ulyanique/arena.libs (see docs/virtual-display.md)",
     "xvfb-static-no-glx-": "built by Ulyanique/arena.libs (see docs/virtual-display.md)",
-    "rustc-": "https://static.rust-lang.org/dist/rustc-{version}-x86_64-unknown-linux-gnu.tar.xz",
     "arena_rust_toolchain": "https://pypi.org/project/arena-rust-toolchain/{version}/",
 }
 
@@ -127,6 +126,8 @@ def main(argv=None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true",
                         help="report files without provenance, change nothing")
+    parser.add_argument("--prune", action="store_true",
+                        help="drop entries whose files are no longer in vendor/")
     args = parser.parse_args(argv)
 
     data: dict[str, dict] = {}
@@ -136,6 +137,7 @@ def main(argv=None) -> int:
         except json.JSONDecodeError:
             data = {}
 
+    present: set[str] = set()
     added, missing = [], []
     for directory, builder in ((DEB_DIR, deb_entry), (CRATE_DIR, crate_entry),
                                (TOOLCHAIN_DIR, toolchain_entry),
@@ -145,6 +147,7 @@ def main(argv=None) -> int:
         for path in sorted(directory.iterdir()):
             if not path.is_file() or path.name.endswith((".sha256", ".txt", ".md")):
                 continue
+            present.add(path.name)
             if path.name in data:
                 continue
             entry = builder(path)
@@ -153,6 +156,13 @@ def main(argv=None) -> int:
                 continue
             data[path.name] = entry
             added.append(path.name)
+
+    pruned = 0
+    if args.prune:
+        stale = [name for name in data if name not in present]
+        for name in stale:
+            del data[name]
+        pruned = len(stale)
 
     if missing:
         print("no known origin (add one to TOOLCHAIN_URLS):", file=sys.stderr)
@@ -170,7 +180,8 @@ def main(argv=None) -> int:
     SOURCES_JSON.parent.mkdir(parents=True, exist_ok=True)
     SOURCES_JSON.write_text(json.dumps(dict(sorted(data.items())), indent=2) + "\n",
                             encoding="utf-8")
-    print(f"{len(added)} entr{'y' if len(added) == 1 else 'ies'} added, "
+    extra = f", {pruned} pruned" if pruned else ""
+    print(f"{len(added)} entr{'y' if len(added) == 1 else 'ies'} added{extra}, "
           f"{len(data)} total -> {SOURCES_JSON.relative_to(REPO_ROOT)}")
     return 0 if not missing else 1
 

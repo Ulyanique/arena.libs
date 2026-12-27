@@ -134,20 +134,18 @@ succeeded.
 ### Lean bundles: do not carry what the VM can download
 
 `pypi.org` and `registry.npmjs.org` are reachable from the VM, so the Rust
-wheels (282 MB) never need to travel — and the sealed `rustc-1.97.0-*.tar.xz`
-(77 MB) is useless anyway because it contains no `libstd`. `bundle --lean`
-leaves both out and `bootstrap.sh` installs Rust with
-`install-rust.sh --source pypi --download` when no payload is present:
+wheels (283 MB) never need to travel — and `bundle --lean` leaves them out
+(along with any legacy `rustc-*.tar.xz` compiler-only tarballs) so `bootstrap.sh`
+installs Rust with `install-rust.sh --source pypi --download` when no payload is
+present:
 
 ```powershell
 py -3 tools\fetch\fetch_deps.py bundle --lean --split 95
-# lean: leaving out 359.7 MiB the VM can fetch itself
 ```
 
-Measured: 571 MB → **~211 MB** (a VM-side run without wheels: 236 MB → 159 MB).
 `fetch-all.ps1` does this by default; `-Full` puts the wheels back for an offline
 target. On the VM the fallback downloads 283 MB from PyPI in about 20 seconds and
-installs a working `rustc`/`cargo`, after which `scripts/verify.sh` is 18/18 again.
+installs a working `rustc`/`cargo`, after which `scripts/verify.sh` is 19/19 again.
 
 ### Git as the transport: the 100 MB per-file limit
 

@@ -174,11 +174,13 @@ fi
 if want python; then
     if ! have python3; then
         skip python "python3 not installed"
-    elif out="$(python3 "$EXAMPLES/python/hello.py" 2>&1)"; then
+    elif out="$(python3 "$EXAMPLES/python/hello.py" 2>&1)" \
+         && py_sql="$(python3 -c 'import sqlite3; c=sqlite3.connect(":memory:"); c.execute("CREATE TABLE t(x INT)"); c.execute("INSERT INTO t VALUES (42)"); print(c.execute("SELECT x FROM t").fetchone()[0])' 2>&1)" \
+         && [ "$py_sql" = "42" ]; then
         printf '        %s\n' "$out"
-        pass python "stdlib + json"
+        pass python "stdlib + json + sqlite3"
     else
-        fail python "$out"
+        fail python "${out:-} ${py_sql:-}"
     fi
 fi
 
@@ -215,19 +217,38 @@ if want x11; then
             sleep 1
             DISPLAY="$d" "$REPO_ROOT/scripts/screenshot.sh" "$shot" >>"$LOG" 2>&1
             shot_rc=$?
+            xtools_ok=1
+            xtools_note=""
+            if have xdpyinfo; then
+                DISPLAY="$d" xdpyinfo >>"$LOG" 2>&1 || xtools_ok=0
+                xtools_note="${xtools_note} + xdpyinfo"
+            fi
+            if have xdotool; then
+                geom="$(DISPLAY="$d" xdotool getdisplaygeometry 2>>"$LOG" || true)"
+                [ "$geom" = "800 600" ] || xtools_ok=0
+                xtools_note="${xtools_note} + xdotool"
+            fi
+            if have scrot; then
+                scrot_shot="$BUILD/x11-scrot.png"
+                rm -f "$scrot_shot"
+                DISPLAY="$d" scrot "$scrot_shot" >>"$LOG" 2>&1 && [ -s "$scrot_shot" ] || xtools_ok=0
+                xtools_note="${xtools_note} + scrot"
+            fi
             wait "$win_pid"; rc=$?
             "$REPO_ROOT/scripts/display.sh" stop --display "$d" >>"$LOG" 2>&1
             if [ "$rc" -ne 0 ]; then
                 fail x11 "window program exited $rc (see $LOG)"
             elif [ "$shot_rc" -ne 0 ] || [ ! -s "$shot" ]; then
                 fail x11 "no screenshot produced (see $LOG)"
+            elif [ "$xtools_ok" -ne 1 ]; then
+                fail x11 "X11 utilities (${xtools_note# + }) failed (see $LOG)"
             else
                 colors=0
                 have identify && colors="$(identify -format '%k' "$shot" 2>/dev/null || echo 0)"
                 size="$(stat -c%s "$shot")"
                 if [ "$colors" -gt 8 ] 2>/dev/null || [ "$size" -gt 2000 ]; then
-                    printf '        screenshot %s (%s bytes, %s colours)\n' "$shot" "$size" "${colors:-?}"
-                    pass x11 "rendered on Xvfb"
+                    printf '        screenshot %s (%s bytes, %s colours%s)\n' "$shot" "$size" "${colors:-?}" "$xtools_note"
+                    pass x11 "rendered on Xvfb${xtools_note}"
                 else
                     fail x11 "screenshot looks empty (${size} bytes)"
                 fi
@@ -482,15 +503,16 @@ fi
 if want zig; then
     if ! have zig; then
         skip zig "not installed (scripts/install-pytools.sh --profile zig)"
-    elif run_logged zig cc -O2 -o "$BUILD/hello_zig" "$EXAMPLES/c/hello.c"; then
-        if out="$($BUILD/hello_zig 2>&1)"; then
-            printf '        %s  [zig %s]\n' "$out" "$(zig version 2>/dev/null)"
-            pass zig "zig cc as an alternative C compiler"
+    elif run_logged zig cc -O2 -o "$BUILD/hello_zig" "$EXAMPLES/c/hello.c" \
+         && run_logged zig c++ -O2 -std=c++17 -o "$BUILD/hello_zig_cpp" "$EXAMPLES/cpp/hello.cpp"; then
+        if out="$($BUILD/hello_zig 2>&1)" && out_cpp="$($BUILD/hello_zig_cpp 2>&1)"; then
+            printf '        %s | %s  [zig %s]\n' "$out" "$out_cpp" "$(zig version 2>/dev/null)"
+            pass zig "zig cc + zig c++ (C & C++17)"
         else
-            fail zig "zig-built binary did not run: $out"
+            fail zig "zig-built binary did not run: ${out:-} ${out_cpp:-}"
         fi
     else
-        fail zig "zig cc failed (see $LOG)"
+        fail zig "zig cc / zig c++ failed (see $LOG)"
     fi
 fi
 
@@ -498,22 +520,36 @@ fi
 if want debug; then
     if ! have gdb; then
         skip debug "gdb not installed (fetch_deps.py debs --profile debug + install-debs.sh)"
-    elif run_logged gcc -g -O0 -o "$BUILD/crash_demo" "$EXAMPLES/debug/crash_demo.c"; then
+    elif run_logged gcc -g -O0 -o "$BUILD/crash_demo" "$EXAMPLES/debug/crash_demo.c" \
+         && run_logged gcc -g -O0 -o "$BUILD/debug_clean" "$EXAMPLES/c/hello.c" -lm; then
         core_path="$BUILD/crash_demo.core"
         rm -f "$core_path"
-        if run_logged "$REPO_ROOT/scripts/debug-core.sh" --core-out "$core_path" "$BUILD/crash_demo" \
-                && [ -s "$core_path" ] \
-                && bt_out="$("$REPO_ROOT/scripts/debug-core.sh" "$BUILD/crash_demo" "$core_path" 2>&1)" \
-                && grep -q 'leaf_crash' <<<"$bt_out" \
-                && grep -q 'caller_frame' <<<"$bt_out"; then
-            printf '        %s  [core: %s bytes]\n' \
-                "$(gdb --version | head -n1)" "$(stat -c%s "$core_path")"
-            pass debug "gdb core dump + symbolized backtrace"
+        dbg_note="gdb"
+        dbg_ok=1
+        if ! run_logged "$REPO_ROOT/scripts/debug-core.sh" --core-out "$core_path" "$BUILD/crash_demo" \
+                || [ ! -s "$core_path" ] \
+                || ! bt_out="$("$REPO_ROOT/scripts/debug-core.sh" "$BUILD/crash_demo" "$core_path" 2>&1)" \
+                || ! grep -q 'leaf_crash' <<<"$bt_out" \
+                || ! grep -q 'caller_frame' <<<"$bt_out"; then
+            dbg_ok=0
+        fi
+        if [ "$dbg_ok" = "1" ] && have strace; then
+            run_logged strace -e trace=exit_group "$BUILD/debug_clean" || dbg_ok=0
+            dbg_note="${dbg_note}+strace"
+        fi
+        if [ "$dbg_ok" = "1" ] && have valgrind; then
+            run_logged valgrind --error-exitcode=1 --leak-check=full "$BUILD/debug_clean" || dbg_ok=0
+            dbg_note="${dbg_note}+valgrind"
+        fi
+        if [ "$dbg_ok" = "1" ]; then
+            printf '        %s  [core: %s bytes; %s]\n' \
+                "$(gdb --version | head -n1)" "$(stat -c%s "$core_path")" "$dbg_note"
+            pass debug "${dbg_note} (core dump + leak check)"
         else
-            fail debug "gdb did not produce symbolized core backtrace (see $LOG)"
+            fail debug "debugger checks (${dbg_note}) failed (see $LOG)"
         fi
     else
-        fail debug "failed to compile crash_demo (see $LOG)"
+        fail debug "failed to compile debug fixtures (see $LOG)"
     fi
 fi
 

@@ -11,7 +11,7 @@ SHELL := /usr/bin/env bash
 S     := scripts
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap online debs toolchains rust xvfb-static crates fetch-help \
+.PHONY: help bootstrap setup online debs toolchains rust xvfb-static crates fetch-help \
         pytools pytools-all browser node-tools runtimes stack-help gl-stub doctor \
         verify selftest preflight audit manifest manifest-check resources vendor-prune \
         display display-stop display-status display-gl screenshot web-shot clean
@@ -24,6 +24,9 @@ help: ## show this help
 
 bootstrap: ## install vendored packages + toolchains, write env, run doctor
 	@$(S)/bootstrap.sh
+
+setup: ## full one-shot provisioning: offline vendor/ + online PyPI/npm
+	@$(S)/bootstrap.sh --online
 
 debs: ## install only the vendored .deb set
 	@$(S)/install-debs.sh

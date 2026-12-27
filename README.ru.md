@@ -5,12 +5,12 @@
 *отлаживать* софт на машине, у которой нет доступа к зеркалам Debian.
 
 ```console
-$ sudo ./scripts/bootstrap.sh      # поставить всё, что есть в vendor/
+$ sudo ./scripts/bootstrap.sh      # поставить всё, что есть в vendor/ (или --online вместе с PyPI+npm)
 $ ./scripts/doctor.sh              # что эта VM умеет прямо сейчас
 $ ./scripts/verify.sh              # собрать и запустить все smoke-тесты (19 проверок)
 ```
 
-Одна команда для всего, что VM может скачать дополнительно (PyPI + npm):
+Одна команда для всего, что VM может скачать дополнительно (PyPI + npm) — либо `sudo ./scripts/bootstrap.sh --online` / `sudo make setup`:
 
 ```console
 $ sudo scripts/provision-online.sh   # Rust, Go, bun/deno/tsc, Chromium, zig, pytest

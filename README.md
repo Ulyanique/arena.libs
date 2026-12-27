@@ -5,12 +5,12 @@ everything needed to *compile*, *run on a virtual display*, *test* and *debug*
 software on a machine that cannot reach the Debian mirrors.
 
 ```console
-$ sudo ./scripts/bootstrap.sh      # install everything that is vendored
+$ sudo ./scripts/bootstrap.sh      # install everything that is vendored (add --online for PyPI+npm too)
 $ ./scripts/doctor.sh              # what can this VM do right now?
 $ ./scripts/verify.sh              # build + run every smoke test (19 checks)
 ```
 
-One command for everything extra the VM can reach (PyPI + npm):
+One command for everything extra the VM can reach (PyPI + npm) — or pass `--online` to `bootstrap.sh` / run `sudo make setup`:
 
 ```console
 $ sudo scripts/provision-online.sh   # Rust, Go, bun/deno/tsc, Chromium, zig, pytest

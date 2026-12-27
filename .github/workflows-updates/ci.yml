@@ -85,9 +85,12 @@ jobs:
           print("spec.json keys:", ", ".join(spec))
           PY
 
-      - name: generated manifests are up to date
+      - name: generated manifests & provenance are up to date
         run: |
           scripts/gen-manifest.sh --check
+          python3 tools/vendor_sources.py --check
+          python3 tools/fetch/fetch_deps.py verify
+          ./scripts/prune-debs.sh
 
   provision:
     name: provision + verify (debian 12, like the VM)
@@ -100,7 +103,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
-            git curl ca-certificates sudo python3 xz-utils procps
+            build-essential git curl ca-certificates sudo python3 python3-venv xz-utils procps
 
       - name: doctor before provisioning
         run: scripts/doctor.sh --json | tee /tmp/doctor-before.json || true
@@ -125,10 +128,14 @@ jobs:
       - name: optional network-dependent pieces
         # PyPI and the npm registry are reachable in CI; on the VM they are too.
         run: |
-          sudo scripts/install-rust.sh --source pypi --download || echo "rust: skipped"
-          sudo scripts/install-node-tools.sh --profile core || echo "node tools: skipped"
-          scripts/verify.sh --only rust
-          scripts/verify.sh --only nodetools
+          sudo scripts/provision-online.sh --skip-rust || echo "online: partial"
+          scripts/verify.sh --json | python3 - <<'PY'
+          import json, sys
+          d = json.load(sys.stdin)
+          assert d["schema_version"] == 1
+          assert d["ok"] and d["summary"]["total"] == len(d["checks"]) == 19
+          print("verify (post-online):", d["summary"])
+          PY
 
       - name: upload the browser smoke artefact
         uses: actions/upload-artifact@v4

@@ -55,11 +55,17 @@ for t in gcc g++ cpp make ld ar as nm objcopy strip git patch curl wget; do
 done
 for t in clang clang++ cmake ninja pkg-config meson zig java javac go dotnet; do
     if have "$t"; then
-        v="$t"; [ "$t" = "cmake" ] && v="$(cmake --version | head -n1)"
-        [ "$t" = "ninja" ] && v="$(ninja --version)"
-        [ "$t" = "pkg-config" ] && v="$(pkg-config --version)"
-        [ "$t" = "meson" ] && v="$(meson --version 2>/dev/null)"
-        [ "$t" = "zig" ] && v="$(zig version 2>/dev/null)"
+        case "$t" in
+            cmake)      v="$(cmake --version | head -n1)" ;;
+            ninja)      v="$(ninja --version)" ;;
+            pkg-config) v="$(pkg-config --version)" ;;
+            meson)      v="$(meson --version 2>/dev/null)" ;;
+            zig)        v="$(zig version 2>/dev/null)" ;;
+            go)         v="$(go version 2>/dev/null)" ;;
+            java)       v="$(java -version 2>&1 | head -n1)" ;;
+            javac)      v="$(javac -version 2>&1 | head -n1)" ;;
+            *)          v="$("$t" --version 2>&1 | head -n1)" ;;
+        esac
         chip "$t" "$v" "ok"
     else
         chip "$t" "-" "MISSING"
@@ -114,7 +120,18 @@ else
 fi
 
 for t in go javac java dotnet ruby php lua zig ghc ocaml swiftc kotlinc; do
-    if have "$t"; then chip "$t" "$($t --version 2>&1 | head -n1)" "ok"; else chip "$t" "-" "MISSING"; fi
+    if have "$t"; then
+        case "$t" in
+            go)    v="$(go version 2>&1 | head -n1)" ;;
+            zig)   v="$(zig version 2>&1 | head -n1)" ;;
+            java)  v="$(java -version 2>&1 | head -n1)" ;;
+            javac) v="$(javac -version 2>&1 | head -n1)" ;;
+            *)     v="$($t --version 2>&1 | head -n1)" ;;
+        esac
+        chip "$t" "$v" "ok"
+    else
+        chip "$t" "-" "MISSING"
+    fi
 done
 
 # --- JS/TS toolchain --------------------------------------------------------
@@ -170,7 +187,7 @@ else
     chip "Xvfb (static)" "-" "not installed (scripts/install-xvfb-static.sh)"
 fi
 
-for t in xvfb-run xauth xdpyinfo xwininfo xprop import convert identify fc-list; do
+for t in xvfb-run xauth xdpyinfo xwininfo xprop xdotool scrot x11vnc xterm import convert identify fc-list; do
     if have "$t"; then chip "$t" "$(command -v "$t")" "ok"; else chip "$t" "-" "MISSING"; fi
 done
 for lib in libX11.so.6 libxcb.so.1 libXext.so.6 libXrender.so.1 libXft.so.2 libXaw.so.7 \
@@ -195,7 +212,7 @@ fi
 # --- debug / test -----------------------------------------------------------
 head1 "Debugging and testing"
 for t in gdb lldb strace ltrace valgrind perf addr2line readelf objdump ldd file \
-         make patch diff python3 pytest fzf jq tree ripgrep; do
+         make patch diff python3 pytest sqlite3 fzf jq tree ripgrep; do
     if have "$t"; then chip "$t" "$(command -v "$t")" "ok"; else chip "$t" "-" "MISSING"; fi
 done
 have gdb && CAP[debugger]=ok || CAP[debugger]=no

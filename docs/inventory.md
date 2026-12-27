@@ -97,10 +97,9 @@ fetcher. Per-stack recipes: [stack.md](stack.md).
 
 ```
 vendor/deb/bookworm/amd64/   221 .deb files, 134 MB
-vendor/toolchains/           9 files (incl. 4 rust-pypi wheels), 454 MB
+vendor/toolchains/           8 files (incl. 4 rust-pypi wheels), 376 MB
   cmake-3.31.12-linux-x86_64.tar.gz
   pdfium-linux-x64.tgz                     (152.0.7947.0)
-  rustc-1.97.0-x86_64-unknown-linux-gnu.tar.xz   (legacy compiler only - no std/cargo)
   rust-pypi/arena_rust_toolchain*.whl      (4 wheels, 283 MB — offline Rust + wasm32)
   xvfb-static-glx-llvmpipe-linux-x86_64.tar.gz   (34 MB, self-contained, GLX)
   xvfb-static-no-glx-linux-x86_64.tar.gz         (4 MB, self-contained, no GLX)
@@ -172,7 +171,7 @@ a machine that is not restricted.
 |---------|--------|
 | `apt-get install <anything>` | connection refused to the mirror |
 | `curl https://sh.rustup.rs \| sh` | blocked |
-| `rustc-1.97.0-…tar.xz` from rust-lang, alone | `error[E0463]: can't find crate for 'std'` — the official tarball ships the *compiler* only |
+| `rustc-1.97.0-…tar.xz` from rust-lang, alone | `error[E0463]: can't find crate for 'std'` — the official tarball ships the *compiler* only (removed from `vendor/` in favour of `rust-pypi/`) |
 | `pip install "arena-rust-toolchain[all]"` then `install("/opt/rust")` | upstream installer imports `arena_rust_toolchain_data4`, which is never published, then requires an external `zstd` binary. Use `tools/rust_toolchain.py` or `scripts/install-rust.sh` |
 | `cargo build` against crates.io | blocked; must vendor |
 | `raw.githubusercontent.com` for `arena.crates` | blocked on the VM; `api.github.com` (contents/blobs) works |
