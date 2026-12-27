@@ -7,7 +7,15 @@
 ```console
 $ sudo ./scripts/bootstrap.sh      # поставить всё, что есть в vendor/
 $ ./scripts/doctor.sh              # что эта VM умеет прямо сейчас
-$ ./scripts/verify.sh              # собрать и запустить все smoke-тесты
+$ ./scripts/verify.sh              # собрать и запустить все smoke-тесты (13 проверок)
+```
+
+Закрытая зависимость? Скачайте её на Windows и принесите на VM:
+
+```powershell
+py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui   # цепочка -dev для C++ GUI
+py -3 tools\fetch\fetch_deps.py rust --source pypi       # тулчейн Rust
+py -3 tools\fetch\fetch_deps.py bundle                   # -> dist/*.zip для VM
 ```
 
 Английская версия (основная): [README.md](README.md).
@@ -24,6 +32,7 @@ VM arena.ai — это Debian 12 с урезанным базовым образ
 | `pypi.org`, `files.pythonhosted.org` | доступен | `pip install` работает |
 | `registry.npmjs.org` | доступен | `npm install` работает |
 | `github.com`, `codeload.github.com`, `api.github.com` | доступен | `git clone`, релизы — работают |
+| `raw.githubusercontent.com` | **заблокирован** | используйте API `api.github.com` (см. `tools/arena_crates.py`) |
 | `deb.debian.org` | **заблокирован** | `apt-get install` мёртв: нет ни заголовочных файлов, ни X-сервера |
 | `static.crates.io` | **заблокирован** | cargo не может скачать крейты |
 | `proxy.golang.org` | **заблокирован** | go modules недоступны |
@@ -44,21 +53,25 @@ VM arena.ai — это Debian 12 с урезанным базовым образ
 | C / C++ | `gcc` / `g++` 12.2 (из образа) | C11/C17, C++17, большая часть C++20 |
 | Системы сборки | **CMake 3.31.12** (`cmake`, `ctest`, `cpack`), GNU Make 4.3, `pkg-config` (алиас на `pkgconf`) | Ninja и Meson доставляются из PyPI, см. §4.5 |
 | Скриптовые языки | Python 3.11 (+pip → PyPI), Node 22 (+npm), Perl 5.36 | `tkinter` отсутствует |
-| Rust | компилятор `rustc` 1.97.0 | ⚠️ **нет `libstd` и `cargo`** — собирается только `no_std` |
+| Rust | **rustc 1.97.0 + `libstd` + cargo + clippy + rustfmt + LLVM-инструменты + std для wasm32**, офлайн-сборка крейтов | из wheel-пакетов `arena-rust-toolchain`; см. [docs/rust.md](docs/rust.md) |
 | Zig / Java | через wheel-пакеты PyPI: `ziglang` 0.17 (в т.ч. `zig cc`), `jdk4py` 25 (только JRE) | `scripts/install-pytools.sh --profile zig|java` |
-| Виртуальный дисплей | `Xvfb` 21.1.7, `xauth`, `xvfb-run` | запускается даже без `libGL` — через [GL-заглушку](docs/virtual-display.md) |
+| Виртуальный дисплей | `Xvfb` 21.1.7, `xauth`, `xvfb-run` **и** два статических `Xvfb` без зависимостей | `display.sh --xvfb auto|system|static-glx|static-noglx` |
+| OpenGL | Mesa 22.3.6 **llvmpipe**, GL 4.5 (compatibility), GLX | только программный рендеринг; проверено `examples/gl/gl_info.c` |
 | X11 для разработки | `libX11`, `libxcb`, `libXext`, `libXrender`, `libXaw`, `libXt`, `libxkbcommon` — заголовки и библиотеки | хватает для приложений на чистом Xlib/Xaw |
 | Изображения | `libpng`, `libjpeg`, `libtiff`, `libwebp`, `liblcms2`, `zlib`, `liblzma`, `libzstd`, `libdeflate` + `-dev` | в виде `.deb` |
 | PDF | **PDFium 152.0.7947.0**: `.so`, заголовки, CMake-конфиг | без Poppler и Chromium |
 | Скриншоты | ImageMagick `import`/`convert` (из образа) | обёрнуто в `scripts/screenshot.sh` |
+| Крейты | архивы `.crate` в `vendor/crates/`, сверяются с `Cargo.lock` | `scripts/install-crates.sh <проект>`, затем `cargo build --locked --offline` |
+| Загрузка | `tools/fetch/fetch_deps.py` — только стандартная библиотека, работает на Windows | резолвер `.deb`, тулчейн Rust, крейты, релизы GitHub, сборка бандла |
 | Отладка | `addr2line`, `readelf`, `objdump`, `ldd`, ASan/UBSan/TSan из gcc | `gdb`, `lldb`, `valgrind`, `strace` **не вендорены** |
 
 Проверяется командой `scripts/verify.sh` на чистой VM:
 
 ```
-PASS c      PASS cpp    PASS cmake  PASS python  PASS node
-PASS x11    PASS pdfium PASS zig    PASS display
-SKIP rust   (в тулчейне нет libstd)
+PASS c      PASS cpp      PASS cmake   PASS python  PASS node
+PASS x11    PASS pdfium   PASS rust    PASS cargo   PASS crates
+PASS gl     PASS zig      PASS display
+13 passed, 0 failed, 0 skipped
 ```
 
 ![Smoke-тест X11 на Xvfb](docs/assets/x11-smoke.png)
@@ -68,17 +81,24 @@ SKIP rust   (в тулчейне нет libstd)
 ```
 arena.libs/
 ├── vendor/
-│   ├── deb/bookworm/amd64/      85 .deb (187 МБ) — замена apt
-│   └── toolchains/              архивы cmake, rustc, pdfium
+│   ├── deb/bookworm/amd64/      103 .deb (66 МБ) — замена apt
+│   ├── toolchains/              cmake, pdfium, 2 статических Xvfb, rustc 1.97.0
+│   │   └── rust-pypi/           опционально: 4 колеса arena-rust-toolchain (283 МБ)
+│   └── crates/                  архивы .crate для офлайн-сборки cargo
 ├── manifest/                    SHA256SUMS, packages.tsv, toolchains.tsv,
-│                                INVENTORY.md, missing-packages.txt
+│                                INVENTORY.md, missing-packages.txt,
+│                                base-image-packages.txt, sources.json
 ├── scripts/                     bootstrap, install-debs, install-toolchains,
+│                                install-rust, install-crates, install-xvfb-static,
 │                                install-pytools (PyPI), display, run-in-display,
 │                                screenshot, doctor, verify, audit-deps,
 │                                xvfb-gl-stub, gen-manifest, env, fetch-vendor
-├── tools/vendor-audit.py        офлайн-резолвер зависимостей
-├── examples/                    C, C++, CMake, Python, Node, X11, PDFium, Rust
-└── docs/                        архитектура, дисплей, офлайн-рецепты, пробелы
+├── tools/                       vendor-audit.py, rust_toolchain.py, crates_vendor.py,
+│                                arena_crates.py, fetch/fetch_deps.py + spec.json
+├── examples/                    C, C++, CMake, Python, Node, X11, PDFium, Rust, OpenGL
+│   ├── rust-offline/            cargo-проект, собираемый через --locked --offline
+│   └── ci/github-actions.yml    готовый CI (нужен scope `workflows`)
+└── docs/                        инвентарь, Rust, дисплей, офлайн-рецепты, пробелы
 ```
 
 ## 4. Использование
@@ -92,12 +112,14 @@ source /opt/arena/libs/env.sh        # для не-login shell'ов (агент�
 ```
 
 Флаги: `--strict` (не форсировать зависимости), `--check` (только проверить),
-`--verify-checksums`, `--skip-debs`, `--skip-toolchains`, `--force`.
+`--verify-checksums`, `--skip-debs`, `--skip-toolchains`, `--skip-rust`, `--force`.
 
 ### 4.2 Виртуальный дисплей
 
 ```bash
 ./scripts/display.sh start --size 1600x900x24   # печатает: export DISPLAY=:99
+./scripts/display.sh start --xvfb static-glx    # сервер без зависимостей, с OpenGL
+./scripts/display.sh start --xvfb static-noglx  # самый маленький (4 МБ), без GLX
 eval "$(./scripts/display.sh env)"              # или подключиться к существующему
 ./scripts/screenshot.sh /tmp/shot.png --delay 1
 ./scripts/display.sh stop --all
@@ -120,6 +142,16 @@ gcc examples/x11/window.c -o /tmp/win -lX11
 export PDFIUM_ROOT=/opt/arena/libs/pdfium
 gcc examples/pdfium/pdf_pages.c -I"$PDFIUM_ROOT/include" \
     -L"$PDFIUM_ROOT/lib" -lpdfium -Wl,-rpath,"$PDFIUM_ROOT/lib" -o /tmp/pdf_pages
+
+# Rust и офлайн-крейты
+rustc -O examples/rust/hello.rs -o /tmp/hello_rs && /tmp/hello_rs
+scripts/install-crates.sh examples/rust-offline
+cd examples/rust-offline && cargo run --locked --offline
+
+# OpenGL на виртуальном дисплее (llvmpipe, GL 4.5)
+./scripts/display.sh start --xvfb static-glx
+gcc -O2 examples/gl/gl_info.c -o /tmp/gl_info -lGL -lX11 && /tmp/gl_info
+./scripts/display.sh stop --all
 ```
 
 ### 4.4 Проверка и отладка
@@ -150,12 +182,29 @@ PyPI доступен с VM, поэтому многие «apt-only» инстр
 
 ## 5. Как добавить пакет
 
-VM не может качать пакеты — машина разработчика может:
+VM не может качать пакеты — ваша машина может. Два способа.
+
+### 5.1 С Windows (рекомендуется: сам считает замыкание зависимостей)
+
+```powershell
+py -3 tools\fetch\fetch_deps.py doctor                    # что доступно здесь
+py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui    # 40+ пакетов с замыканием
+py -3 tools\fetch\fetch_deps.py debs --add libpq-dev --add libsqlite3-dev
+py -3 tools\fetch\fetch_deps.py rust --source pypi --version 1.97.0
+py -3 tools\fetch\fetch_deps.py crates --lock C:\src\app\Cargo.lock
+py -3 tools\fetch\fetch_deps.py bundle                    # -> dist/*.zip + .sha256
+```
+
+Дальше распаковать бандл на VM, `sudo scripts/bootstrap.sh`, `scripts/verify.sh`.
+Полное руководство: [tools/fetch/README.md](tools/fetch/README.md). Версии — в
+[tools/fetch/spec.json](tools/fetch/spec.json): правится пин, а не код.
+
+### 5.2 С Linux-машины, у которой есть доступ к зеркалам
 
 ```bash
 ./scripts/fetch-vendor.sh --missing               # известные пробелы
 ./scripts/fetch-vendor.sh --add libgl1 x11-utils  # что угодно ещё
-./scripts/fetch-vendor.sh --rust                  # rust-std + cargo
+./scripts/fetch-vendor.sh --rust                  # официальные торренты rust-lang
 ./scripts/gen-manifest.sh                         # обновить контрольные суммы
 git add vendor manifest && git commit -m "vendor: add libgl1"
 # на VM:
@@ -179,27 +228,33 @@ git pull && ./scripts/install-debs.sh --strict && ./scripts/verify.sh
 
 ## 7. Известные пробелы
 
-Подробно — [docs/roadmap.md](docs/roadmap.md). Кратко:
+Замеры — в [docs/inventory.md](docs/inventory.md), приоритеты — в
+[docs/roadmap.md](docs/roadmap.md). Кратко:
 
-1. замыкание `.deb` неполное: нет `libgl1`, `libxpm4`, `x11-common`, `x11-utils`
-   (12 пакетов отсутствуют, 3 — расхождение версий), поэтому `Xvfb` ставится
-   только в «мягком» режиме и работает через GL-заглушку;
-2. Rust не собирает обычные программы (нет `libstd`, нет `cargo`);
-3. нет отладчика (`gdb`/`strace`/`valgrind`);
-4. нет ни одного GUI-тулкита (только чистый Xlib/Xaw);
-5. из языков реально доступны C, C++, Python, Node, Perl (+Zig и JRE через PyPI);
-   Go, Java (компилятор), .NET, Ruby, PHP, Lua, Haskell — нет.
+1. **GUI-тулкиты**: цепочка `-dev` для GTK3/WebKitGTK неполная — из 103
+   вендорных пакетов 82 ставятся, 21 нет, 57 имён отсутствуют. Лечится одним
+   прогоном `fetch_deps.py debs --profile cpp-gui`;
+2. **отладчик**: нет `gdb`/`lldb`/`valgrind`/`strace`; есть `addr2line`,
+   `readelf`, `objdump`, LLVM-инструменты, санитайзеры, core dumps;
+3. **языки**: нет Go (модули закрыты, тулчейна нет), нет полного JDK (`jdk4py` —
+   только JRE), нет .NET/Ruby/PHP/Lua/Haskell. Zig — через PyPI;
+4. **Rust**: нет `rustdoc` (значит нет `cargo doc`), нет бинарника
+   `rust-analyzer`, кросс-таргеты только `x86_64-unknown-linux-gnu` и
+   `wasm32-unknown-unknown`.
 
 ## 8. Документация
 
 | Документ | Содержание |
 |----------|------------|
+| [docs/inventory.md](docs/inventory.md) | **что работает, а что заблокировано на arena.ai** — с замерами |
 | [docs/architecture.md](docs/architecture.md) | как всё устроено, поток провижининга, контракт путей |
+| [docs/rust.md](docs/rust.md) | тулчейн Rust, офлайн-крейты, подводные камни |
 | [docs/virtual-display.md](docs/virtual-display.md) | Xvfb, GL-заглушка, скриншоты, подводные камни GUI |
 | [docs/offline-recipes.md](docs/offline-recipes.md) | что делать, когда зеркало закрыто (по экосистемам) |
 | [docs/languages.md](docs/languages.md) | статус каждого языка и как добавить новый |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | таблица «симптом → причина → лечение» |
 | [docs/roadmap.md](docs/roadmap.md) | предложения по улучшению с приоритетами |
+| [tools/fetch/README.md](tools/fetch/README.md) | загрузчик для Windows: команды, профили, сценарии |
 
 ## Лицензия
 

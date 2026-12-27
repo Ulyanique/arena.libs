@@ -20,3 +20,12 @@ __pycache__/
 
 # Node
 node_modules/
+
+# Fetcher output (bundles are uploaded, not committed)
+/dist/
+# Cargo build products and generated vendor tree of the offline example
+# (scripts/install-crates.sh / verify.sh recreate both; the extracted crates
+#  carry their own .github/workflows files, which this repo's token cannot push)
+examples/rust-offline/target/
+examples/rust-offline/vendor/
+examples/rust-offline/.cargo/

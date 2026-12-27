@@ -10,9 +10,30 @@ Every entry below was observed on a real arena.ai VM. Start with
 | `dpkg: dependency problems prevent configuration of xvfb` | the vendor set is not a closed closure (`libgl1` and friends are absent) | `sudo ./scripts/install-debs.sh --graceful`, or vendor the gaps: `./scripts/fetch-vendor.sh --missing` |
 | `dpkg: error processing archive ... : cannot access archive` | a file with a space in its name reached the shell unquoted | filenames under `vendor/` must be plain Debian names (a stray `name (1).deb` was removed for this reason) |
 | `apt-get install` hangs or returns `Temporary failure resolving 'deb.debian.org'` | egress is allowlisted, apt is not | this is by design: use `vendor/`, never apt |
-| `error while loading shared libraries: libGL.so.1` when starting `Xvfb` | `libgl1` is not vendored | `./scripts/xvfb-gl-stub.sh` then `./scripts/display.sh start` (2D only) |
-| `install-toolchains.sh` says *libstd is NOT present* | the vendored Rust tarball is the `rustc` component only | expected; see [languages.md](languages.md) |
+| `error while loading shared libraries: libGL.so.1` when starting `Xvfb` | `libgl1` was not installed | fixed by the vendored GL set; otherwise `./scripts/display.sh start --xvfb static-noglx` (no packages needed) or `./scripts/xvfb-gl-stub.sh` (2D only) |
+| `install-toolchains.sh` says *libstd is NOT present* | the vendored Rust tarball is the `rustc` component only | `sudo scripts/install-rust.sh --source pypi` (see [rust.md](rust.md)) |
 | scripts cannot write `/opt/arena/libs` | prefix is root-owned | run with `sudo`, or export `ARENA_PREFIX=$HOME/.arena ARENA_BIN_LINK_DIR=$HOME/.local/bin` |
+
+## Rust and cargo
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| `error[E0463]: can't find crate for 'core'` / `'std'` while `cargo build` runs | `cargo` and `rustc` come from different toolchains (a stale `rustc` earlier in `PATH`) | `export PATH=/opt/arena/libs/rust/prefix/bin:$PATH`, or `RUSTC=/opt/arena/libs/rust/prefix/bin/rustc cargo build` |
+| `pip install "arena-rust-toolchain[all]"` → `ImportError: arena_rust_toolchain_data4` | upstream installer hardcodes a package that is never published | `sudo scripts/install-rust.sh --source pypi` (`tools/rust_toolchain.py` discovers the real parts) |
+| `RuntimeError: 'zstd' not found on PATH` | upstream installer shells out to a `zstd` binary the image does not have | same: our installer decompresses through `libzstd.so.1` with `ctypes` |
+| `cargo build --offline` → `no matching package named X found` | `.cargo/config.toml` is read from the **cwd**, not from `--manifest-path` | `cd` into the project and re-run; `scripts/install-crates.sh <project>` writes the config |
+| checksum mismatch while vendoring | archives do not match the lockfile's registry state | regenerate `Cargo.lock` on a networked machine, refetch |
+| `cargo doc` fails / no `rustdoc` | `rustdoc` is not part of the PyPI payload | expected; use `rust-analysis` metadata or the official `rust-docs` tarball |
+| `crates` reports *arena.crates does not cover every crate* | the mirror has ~814 crates | fetch those from `crates.io` with `fetch_deps.py crates --lock`, or switch to a path dependency |
+
+## Fetching on Windows
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| `doctor` reports every host BLOCKED | corporate proxy / offline laptop | set `HTTPS_PROXY`, or use `--index-file` with a `Packages` file carried on a USB stick |
+| `debs` resolves 0 packages from `--index-file` | the file has no blank line between stanzas (some tools concatenate them) | re-download the index, or let the fetcher's built-in tolerance handle it (it keeps one record per stanza) |
+| bundle unpacking fails on Windows with a path error | `MAX_PATH` (260 chars) | use a short checkout such as `C:\src\arena.libs` |
+| `raw.githubusercontent.com` timeouts **on the VM** | that host is blocked there | `tools/arena_crates.py --route api` (uses `api.github.com`) |
 
 ## Building C/C++
 
@@ -32,14 +53,6 @@ Every entry below was observed on a real arena.ai VM. Start with
 | `error: externally-managed-environment` (PEP 668) | Debian's system Python refuses `pip install` | `python3 -m venv /tmp/venv && /tmp/venv/bin/pip install ...` (this repo's `install-pytools.sh` does exactly that) |
 | `ModuleNotFoundError: No module named 'tkinter'` | `python3-tk` not installed, no toolkit libs | not available; use a web UI or raw X11 |
 | `npm ERR! network` only for some packages | package pulls from a non-allowlisted registry | pin to packages served by `registry.npmjs.org`, or vendor a tarball |
-
-## Rust
-
-| Symptom | Cause | Fix |
-|---------|-------|-----|
-| `error[E0463]: can't find crate for 'std'` | toolchain has no `libstd` | `./scripts/fetch-vendor.sh --rust` (networked machine) |
-| `cargo: command not found` | cargo is a separate component | same as above; or build with `rustc` for `no_std` |
-| `error: no matching package named ...` | `static.crates.io` is blocked | vendor with `cargo vendor` on a networked machine |
 
 ## Virtual display
 

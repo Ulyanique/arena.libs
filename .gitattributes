@@ -7,6 +7,7 @@
 *.tar.xz  binary
 *.tar.zst binary
 *.tgz     binary
+*.crate   binary
 *.so*     binary
 
 # Generated manifests are data, keep them verbatim.

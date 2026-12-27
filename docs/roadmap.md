@@ -1,8 +1,17 @@
 # Proposed improvements (roadmap)
 
 Ordered by (impact ÷ effort). Each item states the current state, why it hurts,
-what "done" looks like, and how to check it. The first four items are what
-actually stands between this repository and its stated purpose.
+what "done" looks like, and how to check it.
+
+**Done in this branch** (kept below for the record, with the outcome):
+
+| Item | Outcome |
+|------|---------|
+| #1 close the `.deb` closure | partial: +18 packages (OpenGL stack, Xvfb deps); 103 vendored, 82 installable, 21 still blocked → §1 |
+| #2 make Rust real | **done**: rustc 1.97.0 + cargo + clippy + rustfmt + libstd + LLVM tools + wasm32, offline crate builds ([rust.md](rust.md)) |
+| #7 display layer | **done**: three selectable servers incl. two static `Xvfb` builds and real OpenGL ([virtual-display.md](virtual-display.md)) |
+| — Windows fetcher | **done**: `tools/fetch/fetch_deps.py` (debs/rust/crates/github/bundle) + `spec.json` |
+| — "what is blocked" doc | **done**: [inventory.md](inventory.md), regenerated from measurements |
 
 ---
 
@@ -10,11 +19,16 @@ actually stands between this repository and its stated purpose.
 
 ### 1. Close the `.deb` dependency closure
 
-**Now:** 85 vendored packages, 18 of them cannot be configured on a pristine VM.
-12 packages are missing entirely (`libgl1`, `libglx0`, `libegl-mesa0`, `libdrm2`,
-`libxpm4`, `libsm6`, `libice6`, `x11-common`, `x11-utils`, `libpthread-stubs0-dev`,
-`libsensors-config`, `x11proto-core-dev`, `xorg-sgml-doctools`, `xfonts-utils`),
-3 more are version drift (`zlib1g`, `liblzma5`, `libzstd1`).
+**Now:** 103 vendored packages, 82 installable, **21 cannot be configured** on a
+pristine VM, 57 names missing — the GTK3/WebKitGTK `-dev` chain mostly
+(`libatk*`, `libcairo2-dev`, `libpango1.0-dev`, `libgdk-pixbuf-2.0-dev`,
+`libepoxy-dev`, `libffi-dev`, `libmount-dev`, `libpcre2-dev`, `gir1.2-*`,
+`libgtk-3-0/-common`, `libwebkit2gtk-4.1-0` …) plus `libice6`, `libsm6`,
+`libdrm-common`, `libegl-mesa0`, `libsensors-config`, `x11-common`,
+`xfonts-utils`. Full list: [inventory.md](inventory.md#3-the-vendored-set-exactly).
+
+**Fastest fix:** `py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui` on
+Windows (it resolves the closure), then `bundle` and re-run `tools/vendor-audit.py`.
 
 **Why it hurts:** `xvfb` cannot start without `libgl1`; the workaround is a
 hand-built stub. `xserver-common`, `xfonts-base`, `x11proto-dev`, `libxt6`,
@@ -31,21 +45,19 @@ runtime versions or drop the pinned `-dev` packages. Add a CI job that runs
 `audit-deps.sh --require-all` against a `debian:12` container so the closure
 cannot silently rot again.
 
-### 2. Make Rust real (`rust-std` + `cargo` + offline registry)
+### 2. Make Rust real ✅ done
 
-**Now:** `rustc` 1.97 without `libstd`. `rustc hello.rs` fails with `E0463`; no
+**Was:** `rustc` 1.97 without `libstd` — `rustc hello.rs` failed with `E0463`, no
 `cargo`, no crates.
 
-**Why it hurts:** Rust is one of the three languages people most often want in a
-sandbox, and the current tarball creates the *appearance* of support.
+**Now:** `scripts/install-rust.sh` installs the `arena-rust-toolchain` wheels
+through `tools/rust_toolchain.py` (fixes the upstream `data4` import and the
+external-`zstd` dependency), `scripts/install-crates.sh` builds a verified
+`vendor/` tree, and `verify.sh` passes `rust`, `cargo` and `crates`.
 
-**Done when:** `./scripts/verify.sh --only rust` passes and
-`cargo build --offline` works against a vendored registry.
-
-**How:** `fetch-vendor.sh --rust` already downloads `rust-std` and `cargo`;
-`install-toolchains.sh` must install them into the same prefix, and the repo
-needs a documented `cargo vendor` + `.cargo/config.toml` recipe (offline source
-replacement). Add `rustdoc`/`clippy`/`rustfmt` components to the same fetch.
+**Remaining:** `rustdoc` (no `cargo doc`), the `rust-analyzer` binary, and
+cross-targets other than `x86_64` + `wasm32`. Options: fetch the official
+`rust-docs`/`rust-src` components, or add them to the PyPI payload.
 
 ### 3. Ship a debugger
 
@@ -58,10 +70,10 @@ replacement). Add `rustdoc`/`clippy`/`rustfmt` components to the same fetch.
 **Done when:** `gdb --version` works and `verify.sh` has a `debug` check that
 loads a core file and prints a backtrace.
 
-**How:** vendor `gdb`, `libdebuginfod1`, `strace`, `ltrace`, `valgrind` (+ their
-`-dbg`/`-dev` deps) through `fetch-vendor.sh`. Note `gdb` needs a PTY for
-interactive use; add a `scripts/debug-core.sh` helper for non-interactive
-bt extraction.
+**How:** `py -3 tools\fetch\fetch_deps.py debs --profile debug` on Windows (the
+profile already exists in `spec.json`), then `bundle`. Note `gdb` needs a PTY
+for interactive use; add a `scripts/debug-core.sh` helper for non-interactive
+backtrace extraction.
 
 ### 4. CI that mirrors the VM
 
@@ -90,6 +102,9 @@ Plus a scheduled job that compares the vendored set against a fresh
 ## P1 — capability gaps that block real projects
 
 ### 5. A GUI toolkit set (the display can render; almost nothing can use it)
+
+> Status: the display now does OpenGL, but no toolkit is installed. The `cpp-gui`
+> and `tauri` profiles in `tools/fetch/spec.json` resolve the whole chain.
 
 **Now:** raw Xlib/Xaw only. No Xft, cairo, pango, GTK, Qt, Tcl/Tk, `python3-tk`.
 Every "build a desktop app and screenshot it" request fails at `./configure`.

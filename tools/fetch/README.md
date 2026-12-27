@@ -1,0 +1,207 @@
+# Fetching blocked dependencies on Windows
+
+The arena.ai VM cannot reach the Debian mirrors, `static.crates.io`,
+`static.rust-lang.org`, `sh.rustup.rs` or `proxy.golang.org`. Your own machine
+can. This directory contains a single-file, **standard-library-only** Python
+fetcher that downloads exactly what the VM needs, so you can carry it over.
+
+Nothing here has to be installed: no pip, no venv, no `requests`. Python 3.8 or
+newer is enough (Windows: `py -3 --version`).
+
+```
+tools/fetch/
+├── fetch_deps.py   the fetcher (one file, ~1500 lines, stdlib only)
+├── spec.json       every version pin and package profile - edit this, not the code
+└── README.md       this file
+```
+
+---
+
+## 1. Quick start (PowerShell)
+
+```powershell
+cd C:\src\arena.libs
+
+py -3 tools\fetch\fetch_deps.py doctor          # what can this machine reach?
+py -3 tools\fetch\fetch_deps.py profiles        # the package profiles
+
+# The two priority targets:
+py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui     # C++ GUI/GTK dev chain
+py -3 tools\fetch\fetch_deps.py rust --source pypi         # Rust toolchain wheels
+py -3 tools\fetch\fetch_deps.py crates --lock C:\src\my-app\Cargo.lock
+
+# Everything goes into one archive you can upload to the VM:
+py -3 tools\fetch\fetch_deps.py bundle
+# -> dist\arena-libs-bundle-20261227-183000.zip (+ .sha256)
+```
+
+On the VM:
+
+```bash
+unzip arena-libs-bundle-*.zip -d ~/arena.libs
+cd ~/arena.libs && sudo scripts/bootstrap.sh && scripts/verify.sh
+```
+
+`bundle` packs `vendor/`, `manifest/`, `scripts/` and `tools/` and writes a
+`.sha256` next to the archive. Upload it with whatever you normally use (the
+arena.ai file panel, `scp`, a GitHub release asset, a gist…).
+
+> Keep the checkout short: `C:\src\arena.libs`, not
+> `C:\Users\Your.Name\Documents\Projects\…`. Windows still hits `MAX_PATH` when
+> the bundle is unpacked deep inside a long path.
+
+---
+
+## 2. Commands
+
+| Command | What it does |
+|---------|--------------|
+| `doctor` | Probes every host this repo depends on and prints reachable/blocked. Run it first; a corporate proxy changes the answer. |
+| `profiles` | Lists the package profiles defined in `spec.json`. |
+| `debs --profile NAME` | Resolves a package set **with the full dependency closure** (Debian version comparison, `Provides`, alternatives) and downloads the `.deb` files into `vendor/deb/bookworm/amd64/`. |
+| `debs --add pkg --add pkg2` | Same, for explicit package names instead of a profile (repeatable). |
+| `rust` | Downloads the Rust toolchain: `--source pypi` (the `arena-rust-toolchain` wheels, recommended) or the official `static.rust-lang.org` tarballs (`rustc`, `cargo`, `rust-std`, `clippy`, `rustfmt`). |
+| `crates --lock Cargo.lock` | Parses `Cargo.lock`, downloads every `.crate` into `vendor/crates/`, verifies SHA-256 against the lockfile. Sources: `crates.io` when reachable, `Ulyanique/arena.crates` otherwise. |
+| `github --repo owner/name --pattern '*.zip'` | Downloads release assets (useful for prebuilt binaries: `gdb`, `strace`, `ninja`…). |
+| `verify` | Re-checks every file recorded in `manifest/sources.json` against its SHA-256. |
+| `bundle` | Packs everything for the trip to the VM. |
+| `selftest` | 13 self-checks of the resolver and the parsers. Run it after editing the script. |
+
+Common flags: `--dry-run` (resolve and print, download nothing), `--jobs N`
+(default 4), `--out DIR`, `--index-file PATH` (use a local `Packages` file
+instead of the network), `--no-base-image` (also fetch packages the base image
+already provides).
+
+---
+
+## 3. Versions live in `spec.json`
+
+The script never hardcodes a version. `spec.json` holds the pins:
+
+```json
+{
+  "mirror": {
+    "snapshot": "20260610T000000Z",
+    "suite": "bookworm",
+    "arch": "amd64"
+  },
+  "profiles": {
+    "cpp-base": ["build-essential", "cmake", "..."],
+    "cpp-gui":  ["libgtk-3-dev", "libgtk-3-0", "..."]
+  },
+  "rust": {
+    "version": "1.97.0",
+    "target": "x86_64-unknown-linux-gnu",
+    "components": ["rustc", "cargo", "rust-std", "clippy", "rustfmt"],
+    "sources": ["crates.io", "arena"]
+  }
+}
+```
+
+Asked for "Rust 1.98" or "GTK 3.24.38"? Change the pin (or pass
+`--version`/`--add`) and the next run fetches that instead. The snapshot date
+matches the VM's `sources.list`, which keeps the `-dev` pins compatible with the
+already-installed runtime libraries.
+
+Profiles:
+
+| Profile | For | Adds |
+|---------|-----|------|
+| `cpp-base` | plain C/C++ | compilers, `cmake`, `ninja`, `pkg-config`, `libc6-dev` |
+| `cpp-gui` | GTK3/Qt-ish desktop apps, WebKitGTK, Tauri | `libgtk-3-dev` and its ~40-package closure |
+| `tauri` | Tauri 2 toolchains | `cpp-gui` + WebKitGTK/`libsoup-3` + `librsvg2` + `libssl-dev` |
+| `gl` | OpenGL/GLX applications | `libgl1-mesa-dri`, `libglx-mesa0`, `libgl-dev`, `libegl1` |
+| `display` | virtual display, screenshots | `xvfb`, `xauth`, `x11-utils`, fonts |
+| `debug` | debugging | `gdb`, `strace`, `ltrace`, `valgrind` |
+| `pdf` | PDF work | `libpdfium`-adjacent deps (PDFium itself is vendored) |
+| `full` | everything above | union, minus what the base image already ships |
+
+`manifest/base-image-packages.txt` records the 273 packages a vanilla arena.ai
+image already has. The resolver skips those unless you pass
+`--no-base-image`, so a bundle stays small.
+
+---
+
+## 4. The three workflows that matter
+
+### 4.1 More C++ (or any `.deb`) packages
+
+```powershell
+py -3 tools\fetch\fetch_deps.py debs --profile tauri --dry-run   # preview first
+py -3 tools\fetch\fetch_deps.py debs --profile tauri
+py -3 tools\fetch\fetch_deps.py verify
+```
+
+The resolver walks `Depends`/`Pre-Depends` recursively and understands
+`Provides`, alternatives (`a | b`) and Debian version operators, so the result
+installs cleanly instead of failing halfway with `unmet dependencies`.
+Files land in `vendor/deb/bookworm/amd64/`; `scripts/install-debs.sh` installs
+whatever is there, and `tools/vendor-audit.py` tells you what is still missing.
+
+### 4.2 Rust
+
+```powershell
+py -3 tools\fetch\fetch_deps.py rust --source pypi     # 4 wheels, ~283 MB
+py -3 tools\fetch\fetch_deps.py rust                   # official tarballs, needs static.rust-lang.org
+py -3 tools\fetch\fetch_deps.py rust --version 1.98.0
+```
+
+The PyPI route is preferred: `pypi.org` is reachable from the VM as well, which
+means `scripts/install-rust.sh --source pypi --download` works **without any
+upload at all**. See [docs/rust.md](../../docs/rust.md) for the two bugs in the
+upstream wheel installer and how `tools/rust_toolchain.py` avoids them.
+
+### 4.3 Crate dependencies for a project
+
+```powershell
+py -3 tools\fetch\fetch_deps.py crates --lock C:\src\my-app\Cargo.lock
+```
+
+Every archive is checked against the `checksum =` field in `Cargo.lock`, so a
+corrupted or mismatched crate is rejected before it reaches the VM. On the VM:
+
+```bash
+scripts/install-crates.sh /path/to/project      # verify + vendor + .cargo/config.toml
+cargo build --locked --offline
+```
+
+`arena.crates` (`Ulyanique/arena.crates`) mirrors ~814 crates. Crates that are
+not in that mirror must be fetched from `crates.io` while you have access.
+
+---
+
+## 5. Provenance and integrity
+
+Every download appends to `manifest/sources.json`:
+
+```json
+"arena_rust_toolchain_data1-1.97.0-py3-none-any.whl": {
+  "url": "https://files.pythonhosted.org/packages/.../....whl",
+  "sha256": "…",
+  "size": 99448109,
+  "kind": "rust-wheel",
+  "version": "1.97.0",
+  "fetched_at": "2026-12-27T18:40:12Z"
+}
+```
+
+`fetch_deps.py verify` re-hashes every recorded file, and `bundle` refuses to
+silently ship a file whose hash changed. `gen-manifest.sh` folds the same data
+into `manifest/SHA256SUMS`, which `scripts/bootstrap.sh --verify-checksums`
+checks before installing anything.
+
+---
+
+## 6. Troubleshooting
+
+| Symptom | Cause / fix |
+|---------|-------------|
+| `doctor` shows everything BLOCKED | Corporate proxy or offline laptop. Point `HTTPS_PROXY` at the proxy, or use `--index-file` with a `Packages` file you carry on a USB stick. |
+| `UnicodeDecodeError` on a `Release` file | Old Python; use `py -3` (3.8+) rather than a 3.6 system install. |
+| `debs` resolves 0 packages | The snapshot does not carry that name for bookworm/amd64. Try `--add` with the exact `apt-cache search` name, or `--index-file` with a local index. |
+| `crates` reports checksum mismatch | The lockfile was generated against a different registry state. Re-run `cargo update -p <crate>` (on a networked machine) and fetch again. |
+| Bundle is huge | Add `--no-base-image` is the default; drop a profile, or `--jobs 1` to see what dominates. The Rust wheels alone are 283 MB. |
+| Upload is slow / capped | Fetch only `cpp-gui` **or** `rust`, not both; use `github --repo ... --pattern` for individual large tools instead of whole mirrors. |
+
+Exit codes: `0` success, `1` something failed to download/verify, `2` bad usage.
+`sources.json` is written only for files that actually exist on disk.

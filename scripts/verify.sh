@@ -200,23 +200,104 @@ fi
 
 # --- Rust -------------------------------------------------------------------
 if want rust; then
-    if ! have rustc; then
-        skip rust "rustc not installed (scripts/install-toolchains.sh --only rust)"
+    # The arena-rust-toolchain layout puts binaries in <prefix>/prefix/bin.
+    RUST_BIN=""
+    if [ -x "$ARENA_PREFIX/rust/prefix/bin/rustc" ]; then
+        RUST_BIN="$ARENA_PREFIX/rust/prefix/bin"
+    elif [ -x "$ARENA_PREFIX/rust/bin/rustc" ]; then
+        RUST_BIN="$ARENA_PREFIX/rust/bin"
+    elif have rustc; then
+        RUST_BIN="$(dirname "$(command -v rustc)")"
+    fi
+
+    if [ -z "$RUST_BIN" ]; then
+        skip rust "rustc not installed (scripts/install-rust.sh)"
+    elif run_logged "$RUST_BIN/rustc" --edition 2021 -O "$EXAMPLES/rust/hello.rs" -o "$BUILD/hello_rs"; then
+        if out="$("$BUILD/hello_rs" 2>&1)"; then
+            printf '        %s  [%s]\n' "$out" "$("$RUST_BIN/rustc" --version 2>/dev/null)"
+            pass rust "rustc + libstd"
+        else
+            fail rust "$out"
+        fi
     else
-        if run_logged rustc --edition 2021 -O "$EXAMPLES/rust/hello.rs" -o "$BUILD/hello_rs"; then
-            if out="$($BUILD/hello_rs 2>&1)"; then
-                printf '        %s\n' "$out"
-                pass rust "rustc + libstd"
+        if grep -q "can't find crate for \`std\`" "$LOG"; then
+            skip rust "toolchain has no libstd (E0463): scripts/install-rust.sh"
+        else
+            fail rust "compilation failed (see $LOG)"
+        fi
+    fi
+
+    if want cargo; then :; fi
+    if [ -x "$RUST_BIN/cargo" ] || have cargo; then
+        CARGO="$(command -v cargo 2>/dev/null || echo "$RUST_BIN/cargo")"
+        printf '        %s\n' "$("$CARGO" --version 2>/dev/null)"
+        pass cargo "cargo present"
+    else
+        skip cargo "cargo not installed (scripts/install-rust.sh --source pypi)"
+    fi
+fi
+
+# --- Offline crate build ----------------------------------------------------
+if want crates; then
+    CARGO="$(command -v cargo 2>/dev/null || echo "$ARENA_PREFIX/rust/prefix/bin/cargo")"
+    if [ ! -x "$CARGO" ]; then
+        skip crates "cargo not installed"
+    elif ! ls "$REPO_ROOT/vendor/crates"/*.crate >/dev/null 2>&1; then
+        skip crates "no .crate files in vendor/crates (tools/arena_crates.py --lock ...)"
+    else
+        work="$BUILD/crate-smoke"
+        rm -rf "$work"; mkdir -p "$work/src"
+        example_crate="$(ls "$REPO_ROOT/vendor/crates"/*.crate | head -n1)"
+        if python3 "$REPO_ROOT/tools/crates_vendor.py" "$EXAMPLES/rust-offline" \
+                --crates-dir "$REPO_ROOT/vendor/crates" --force >>"$LOG" 2>&1; then
+            # cargo reads .cargo/config.toml from the *cwd*, so run inside the example
+            # pin RUSTC to the same toolchain as CARGO: a stale rustc earlier in
+            # PATH silently breaks the build with "can't find crate for core"
+            if run_logged env -C "$EXAMPLES/rust-offline" CARGO_HOME="$BUILD/cargo-home" \
+                    RUSTC="${RUST_BIN:+$RUST_BIN/rustc}" \
+                    "$CARGO" build --target-dir "$work/target" --locked --offline; then
+                if out="$("$work/target/debug/arena-rust-offline" 2>&1)"; then
+                    printf '        %s\n' "$out"
+                    pass crates "cargo build --locked --offline from vendored crates"
+                else
+                    fail crates "$out"
+                fi
             else
-                fail rust "$out"
+                fail crates "offline build failed (see $LOG)"
             fi
         else
-            if grep -q "can't find crate for \`std\`" "$LOG"; then
-                skip rust "toolchain has no libstd (E0463): scripts/fetch-vendor.sh --rust"
+            skip crates "vendoring failed - $(basename "$example_crate") does not match the example lockfile"
+        fi
+    fi
+fi
+
+# --- OpenGL on the virtual display -----------------------------------------
+if want gl; then
+    if ! have Xvfb && [ ! -x "$ARENA_PREFIX/xvfb-static/glx/bin/Xvfb" ]; then
+        skip gl "no X server"
+    elif [ ! -e /usr/include/GL/gl.h ] && [ ! -e /usr/include/GL/glx.h ]; then
+        skip gl "no GL headers (libgl-dev / mesa-common-dev)"
+    elif ! lib_present libGL.so.1; then
+        skip gl "libGL.so.1 missing (libgl1)"
+    elif run_logged gcc -O2 -o "$BUILD/gl_info" "$EXAMPLES/gl/gl_info.c" -lGL -lX11; then
+        disp_out="$("$REPO_ROOT/scripts/display.sh" start --size 640x480x24 2>>"$LOG" | tail -n1)"
+        d="${disp_out#export DISPLAY=}"
+        if [ -z "$d" ]; then
+            fail gl "could not start a display"
+        else
+            out="$(DISPLAY="$d" "$BUILD/gl_info" 2>&1)"; rc=$?
+            "$REPO_ROOT/scripts/display.sh" stop --display "$d" >>"$LOG" 2>&1
+            if [ "$rc" -eq 0 ]; then
+                printf '        %s\n' "$out"
+                pass gl "GLX context + software rasteriser"
+            elif [ "$rc" -eq 3 ]; then
+                skip gl "server has no GLX extension (use --xvfb static-glx or install libgl1)"
             else
-                fail rust "compilation failed (see $LOG)"
+                fail gl "$out"
             fi
         fi
+    else
+        fail gl "compilation failed (see $LOG)"
     fi
 fi
 

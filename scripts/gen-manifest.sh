@@ -99,5 +99,12 @@ ok "$(($(wc -l < "$MANIFEST_DIR/toolchains.tsv") - 1)) artifacts -> manifest/too
 } > "$MANIFEST_DIR/INVENTORY.md"
 ok "summary -> manifest/INVENTORY.md"
 
+# --- provenance -------------------------------------------------------------
+if have python3; then
+    python3 "$REPO_ROOT/tools/vendor_sources.py" >/dev/null 2>&1 \
+        && ok "provenance -> manifest/sources.json" \
+        || warn "manifest/sources.json not updated (see tools/vendor_sources.py --check)"
+fi
+
 head1 "Done"
 printf '  total vendor size: %s\n' "$(du -sh "$REPO_ROOT/vendor" | cut -f1)"

@@ -15,11 +15,13 @@
                                           │
         ┌─────────────────────────────────┴────────────────────────────────────────────────────┐
         │ arena.libs                                                                           │
-        │   vendor/deb/**        → replaces `apt-get install` (85 packages, dependency-ordered) │
-        │   vendor/toolchains/** → replaces `apt-get install cmake` / rustup / pdfium builds    │
-        │   manifest/**          → proves what you have (sha256, inventory, known gaps)         │
+        │   vendor/deb/**        → replaces `apt-get install` (103 packages, dependency-ordered)│
+        │   vendor/toolchains/** → replaces `apt-get install cmake` / rustup / Xvfb / pdfium    │
+        │   vendor/crates/**     → replaces crates.io for `cargo build --offline`               │
+        │   manifest/**          → proves what you have (sha256, inventory, provenance, gaps)   │
         │   scripts/**           → provisioning, diagnostics, display, verify                   │
-        │   tools/vendor-audit.py→ resolves deps offline, says what is missing                  │
+        │   tools/**             → offline resolvers, wheel unpacker, crate vendoring           │
+        │   tools/fetch/**       → Windows-side downloader for blocked hosts                    │
         └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -34,9 +36,12 @@ Nothing in `scripts/` may touch the network. The one script that does,
 | Vendored payload | `vendor/deb/bookworm/amd64/*.deb`, `vendor/toolchains/*` | the bits that the VM cannot download |
 | Integrity | `manifest/SHA256SUMS`, `packages.tsv`, `toolchains.tsv` | reproducibility, drift detection |
 | Dependency logic | `tools/vendor-audit.py` | offline resolver: installable set, install order, missing packages, version drift, duplicate files |
-| Provisioning | `scripts/bootstrap.sh` → `install-debs.sh`, `install-toolchains.sh` | turn a fresh VM into a build machine |
+| Rust | `tools/rust_toolchain.py`, `scripts/install-rust.sh` | unpack the split `arena-rust-toolchain` wheels (no `data4`, no `zstd` binary) |
+| Crates | `tools/crates_vendor.py`, `tools/arena_crates.py`, `scripts/install-crates.sh` | checksum-verified `vendor/` tree for `cargo build --offline` |
+| Fetching (offline side) | `tools/fetch/fetch_deps.py`, `spec.json` | runs on Windows: deb closure, Rust, crates, GitHub assets, bundle |
+| Provisioning | `scripts/bootstrap.sh` → `install-debs.sh`, `install-toolchains.sh`, `install-xvfb-static.sh`, `install-rust.sh` | turn a fresh VM into a build machine |
 | Environment | `scripts/env.sh`, `/etc/profile.d/arena-libs.sh` | make toolchains visible in non-login shells |
-| Runtime | `scripts/display.sh`, `run-in-display.sh`, `screenshot.sh`, `xvfb-gl-stub.sh` | virtual display lifecycle |
+| Runtime | `scripts/display.sh`, `run-in-display.sh`, `screenshot.sh`, `xvfb-gl-stub.sh` | virtual display lifecycle, three selectable servers (`--xvfb`) |
 | Truth | `scripts/doctor.sh`, `verify.sh` | what works, proven by building and rendering |
 
 ## Provisioning flow
@@ -53,9 +58,12 @@ bootstrap.sh
  │   └─ post-flight: libraries + Xvfb runnable?
  ├─ install-toolchains.sh
  │   ├─ cmake  → /opt/arena/libs/cmake/bin/{cmake,ctest,cpack} → /usr/local/bin
- │   ├─ rustc  → /opt/arena/libs/rustc (rust-installer)        → /usr/local/bin
- │   ├─ rust:  detect libstd, warn if absent
+ │   ├─ rustc  → /opt/arena/libs/rustc (legacy, compiler only) → skipped if a real toolchain exists
  │   └─ pdfium → /opt/arena/libs/pdfium + /etc/ld.so.conf.d/arena-libs-pdfium.conf
+ ├─ install-xvfb-static.sh                    # dependency-free Xvfb (glx + noglx)
+ ├─ install-rust.sh                           # when a payload is present
+ │   ├─ wheels → tools/rust_toolchain.py → /opt/arena/libs/rust/prefix/bin
+ │   └─ verify libstd, run a smoke build
  ├─ write /etc/profile.d/arena-libs.sh + /opt/arena/libs/env.sh
  └─ doctor.sh                                 # report, never fail the bootstrap
 ```

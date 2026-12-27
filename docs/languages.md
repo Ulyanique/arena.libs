@@ -11,14 +11,14 @@ with the image.
 | **Python** | 3.11.2 (base) + pip → PyPI | pip, venv, setuptools | ✅ full (no `tkinter`) |
 | **JavaScript / Node** | Node 22 + npm → registry | npm, ESM, TS via `npx tsc` | ✅ full |
 | **Perl** | 5.36 (base) | core only, no CPAN mirror | ⚠️ core modules |
-| **Rust** | rustc 1.97 (vendored) | rustc only | ⚠️ **no libstd, no cargo** |
+| **Rust** | rustc 1.97.0 + cargo + clippy + rustfmt + libstd (PyPI wheels) | rustc, cargo, `--offline` builds from vendored crates | ✅ full, minus `rustdoc` |
 | **Go** | — | — | ❌ not installed, proxy blocked |
-| **Java** | — | — | ❌ no JDK |
+| **Java** | JRE only (PyPI `jdk4py`) | `java`, no `javac` | ⚠️ runtime only |
 | **.NET** | — | — | ❌ no SDK |
 | **Ruby** | — | — | ❌ not installed |
 | **PHP** | — | — | ❌ not installed |
 | **Lua** | — | — | ❌ not installed |
-| **Zig** | — | — | ❌ not installed |
+| **Zig** | 0.17.1 (PyPI `ziglang`) | `zig build-exe`, `zig cc` | ✅ via `install-pytools.sh --profile zig` |
 | **Haskell** | — | — | ❌ no GHC |
 | **OCaml / Swift / Kotlin** | — | — | ❌ not installed |
 
@@ -28,9 +28,14 @@ Works: C11/C17, C++17, most C++20 (`gcc 12`), OpenMP, `-fsanitize=address,undefi
 (ASan/UBSan/TSan are in the base image via `libasan8`, `libubsan1`, `libtsan2`),
 `-fanalyzer`, static linking against vendored `libpng/libjpeg/libtiff/libwebp/zlib`.
 
-Does not work: anything requiring a GUI toolkit (GTK/Qt/wxWidgets/FLTK), OpenGL,
-Vulkan, Xft text rendering, `ninja` (use Make or `cmake -G "Unix Makefiles"`),
-`autoconf`-style regeneration of `configure` (no `autoconf`/`automake`/`libtool`).
+Works too: OpenGL 4.5 through Mesa **llvmpipe** on the virtual display (GLX,
+`-lGL`), CMake + CTest, `pkg-config`, static linking.
+
+Does not work yet: GUI toolkits (GTK/Qt/wxWidgets/FLTK — the `-dev` chain is
+incomplete, see [inventory.md](inventory.md#3-the-vendored-set-exactly)),
+Vulkan, Xft text rendering, `autoconf`-style regeneration of `configure`
+(no `autoconf`/`automake`/`libtool`). `ninja` comes from PyPI
+(`install-pytools.sh`), the base image has no binary.
 
 ## Python
 
@@ -52,29 +57,34 @@ Native addons (`node-gyp`) need `gcc` (present) plus the relevant `-dev` package
 (often missing). Prebuilt binaries downloaded by `node-gyp` come from GitHub
 releases, which works.
 
-## Rust — the honest state
+## Rust
 
-The vendored tarball is the **`rustc` component only**:
+Full support, via the `arena-rust-toolchain` PyPI wheels:
 
 ```console
-$ rustc --version
-rustc 1.97.0
-$ echo 'fn main(){println!("hi");}' > h.rs && rustc h.rs
-error[E0463]: can't find crate for `std`
+$ rustc --version && cargo --version
+rustc 1.97.0 (2d8144b78 2026-07-07)
+cargo 1.97.0 (c980f4866 2026-06-30)
+$ cargo new /tmp/demo && cd /tmp/demo && cargo run      # no dependencies: works offline
+$ scripts/install-crates.sh /path/to/project --from-arena
+$ cargo build --locked --offline                       # dependencies from vendor/
 ```
 
-`~/.cargo`, `cargo`, `rust-std`, `clippy`, `rustfmt` and the crate registry are
-all absent, and both `static.rust-lang.org` and `static.crates.io` are blocked.
-`rustc` is therefore only useful for `#![no_std]` work and as a syntax/parse
-checker for fragments.
+What is included: `rustc`, `cargo`, `clippy`, `rustfmt`, `libstd`
+(`x86_64-unknown-linux-gnu` + `wasm32-unknown-unknown`), LLVM tools
+(`llvm-cov`, `llvm-profdata`, `llvm-objcopy`, `llvm-strip`, `rust-lld`).
+What is not: `rustdoc` (so no `cargo doc`, no doctests), the `rust-analyzer`
+binary, other cross targets.
 
-To make Rust real:
+`static.crates.io` stays blocked, so crates come from the `Ulyanique/arena.crates`
+mirror or from a bundle built with the Windows fetcher. Details, the two upstream
+installer bugs and the pitfalls are in [rust.md](rust.md).
 
-```bash
-# on a networked machine
-./scripts/fetch-vendor.sh --rust          # rust-std + cargo tarballs
-# extend scripts/install-toolchains.sh to unpack rust-std and cargo into the
-# same prefix as rustc, then: cargo build --offline (with vendored registry)
+The old failure mode, kept here because it is easy to hit again:
+
+```console
+$ rustc h.rs
+error[E0463]: can't find crate for `std`      # a compiler-only tarball
 ```
 
 ## Adding a language

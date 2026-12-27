@@ -1,0 +1,1292 @@
+#!/usr/bin/env python3
+"""arena.libs dependency fetcher.
+
+Run this on ANY machine with internet access (Windows, macOS, Linux) to collect
+everything the arena.ai VM needs but cannot download itself. The VM only reaches
+pypi.org, registry.npmjs.org, github.com, codeload.github.com and api.github.com;
+apt, crates.io, static.rust-lang.org and proxy.golang.org are blocked.
+
+Typical Windows session (PowerShell):
+
+    py -3 tools\\fetch\\fetch_deps.py doctor           # what works here
+    py -3 tools\\fetch\\fetch_deps.py debs --profile cpp-gui
+    py -3 tools\\fetch\\fetch_deps.py rust --version 1.97.0
+    py -3 tools\\fetch\\fetch_deps.py crates --lock C:\\path\\to\\Cargo.lock
+    py -3 tools\\fetch\\fetch_deps.py bundle           # -> dist/arena-libs-bundle-*.zip
+
+Then upload the bundle (or push it as a GitHub release) and on the VM:
+
+    unzip arena-libs-bundle-*.zip -d /path/to/arena.libs
+    sudo scripts/bootstrap.sh
+    scripts/verify.sh
+
+Design rules:
+  * standard library only - no pip install, works on a clean Windows Python;
+  * every download is verified against a checksum (Debian SHA256, PyPI sha256,
+    Cargo.lock checksum, rust-lang .sha256 files) when one is available;
+  * provenance is written to manifest/sources.json so any artifact can be
+    re-fetched and re-verified later;
+  * idempotent - re-running skips files whose hash already matches.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import tarfile
+import tempfile
+import textwrap
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+VENDOR = REPO_ROOT / "vendor"
+DEB_DIR = VENDOR / "deb" / "bookworm" / "amd64"
+TOOLCHAIN_DIR = VENDOR / "toolchains"
+CRATE_DIR = VENDOR / "crates"
+MANIFEST = REPO_ROOT / "manifest"
+SOURCES_JSON = MANIFEST / "sources.json"
+BASE_IMAGE_LIST = MANIFEST / "base-image-packages.txt"
+
+DEFAULT_SUITE = "bookworm"
+DEFAULT_ARCH = "amd64"
+# The VM's sources.list pins snapshot.debian.org/archive/debian/20260610T000000Z,
+# so the default mirror is that same snapshot: versions then match the base image
+# exactly and there is no "vendored -dev pins an older runtime" drift.
+DEFAULT_SNAPSHOT = "20260610T000000Z"
+USER_AGENT = "arena-libs-fetch/1.0 (+https://github.com/Ulyanique/arena.libs)"
+
+MIRROR_PRESETS = {
+    "snapshot": f"https://snapshot.debian.org/archive/debian/{DEFAULT_SNAPSHOT}",
+    "debian": "https://deb.debian.org/debian",
+}
+SECURITY_PRESETS = {
+    "snapshot": f"https://snapshot.debian.org/archive/debian-security/{DEFAULT_SNAPSHOT}",
+    "debian": "https://security.debian.org/debian-security",
+}
+
+# ---------------------------------------------------------------------------
+# small utilities
+# ---------------------------------------------------------------------------
+
+
+class Color:
+    on = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
+
+    @staticmethod
+    def _c(code: str, text: str) -> str:
+        return f"\033[{code}m{text}\033[0m" if Color.on else text
+
+    @staticmethod
+    def info(t):  print(Color._c("34", f"==> {t}"))
+    @staticmethod
+    def ok(t):    print(Color._c("32", f" ok  {t}"))
+    @staticmethod
+    def warn(t):  print(Color._c("33", f"warn {t}"))
+    @staticmethod
+    def err(t):   print(Color._c("31", f"fail {t}"), file=sys.stderr)
+    @staticmethod
+    def head(t):  print(Color._c("1", f"\n{t}"))
+
+
+def die(message: str, code: int = 1):
+    Color.err(message)
+    sys.exit(code)
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def human(size: float) -> str:
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if size < 1024 or unit == "GiB":
+            return f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} GiB"
+
+
+def http_get(url: str, *, retries: int = 3, timeout: int = 120) -> bytes:
+    last = None
+    for attempt in range(1, retries + 1):
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            last = exc
+            if exc.code in (404, 410):
+                break
+            if exc.code in (429, 500, 502, 503, 504):
+                time.sleep(2 * attempt)
+                continue
+            break
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last = exc
+            time.sleep(2 * attempt)
+    raise RuntimeError(f"GET {url} failed: {last}") from last
+
+
+def download(url: str, dest: Path, expected_sha256: str | None = None,
+             *, retries: int = 3) -> tuple[bool, int]:
+    """Download to dest unless a file with the expected hash is already there."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        if expected_sha256 and sha256_file(dest) == expected_sha256:
+            return False, dest.stat().st_size
+        if not expected_sha256:
+            return False, dest.stat().st_size
+
+    last = None
+    for attempt in range(1, retries + 1):
+        tmp = dest.with_suffix(dest.suffix + f".part{os.getpid()}")
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(request, timeout=120) as response, open(tmp, "wb") as fh:
+                shutil.copyfileobj(response, fh, 1 << 20)
+            size = tmp.stat().st_size
+            if expected_sha256:
+                got = sha256_file(tmp)
+                if got != expected_sha256:
+                    raise ValueError(f"checksum mismatch: expected {expected_sha256}, got {got}")
+            tmp.replace(dest)
+            return True, size
+        except Exception as exc:                      # noqa: BLE001 - report and retry
+            last = exc
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if attempt < retries:
+                time.sleep(2 * attempt)
+    raise RuntimeError(f"download failed: {url}: {last}") from last
+
+
+def record_source(filename: str, *, url: str, sha256: str, size: int | None,
+                  kind: str, extra: dict | None = None):
+    """Append provenance to manifest/sources.json (consumed by gen-manifest.sh)."""
+    MANIFEST.mkdir(parents=True, exist_ok=True)
+    data = {}
+    if SOURCES_JSON.exists():
+        try:
+            data = json.loads(SOURCES_JSON.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            data = {}
+    entry = {
+        "url": url,
+        "sha256": sha256,
+        "size": size,
+        "kind": kind,
+        "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    if extra:
+        entry.update(extra)
+    data[filename] = entry
+    SOURCES_JSON.write_text(json.dumps(dict(sorted(data.items())), indent=2) + "\n",
+                            encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Debian version comparison (the subset dpkg actually needs)
+# ---------------------------------------------------------------------------
+def _split_version(version: str) -> tuple[int, str, str]:
+    epoch = 0
+    if ":" in version:
+        head, version = version.split(":", 1)
+        epoch = int(head)
+    if "-" in version:
+        upstream, revision = version.rsplit("-", 1)
+    else:
+        upstream, revision = version, ""
+    return epoch, upstream, revision
+
+
+def _order(ch: str) -> int:
+    if ch == "~":
+        return -1
+    if ch.isdigit():
+        return 0
+    if ch.isalpha():
+        return ord(ch)
+    return ord(ch) + 256
+
+
+def _compare_part(a: str, b: str) -> int:
+    i = j = 0
+    while i < len(a) or j < len(b):
+        while (i < len(a) and not a[i].isdigit()) or (j < len(b) and not b[j].isdigit()):
+            ac = _order(a[i]) if i < len(a) else 0
+            bc = _order(b[j]) if j < len(b) else 0
+            if ac != bc:
+                return -1 if ac < bc else 1
+            i += 1
+            j += 1
+        si = i
+        while i < len(a) and a[i].isdigit():
+            i += 1
+        sj = j
+        while j < len(b) and b[j].isdigit():
+            j += 1
+        an = int(a[si:i] or "0")
+        bn = int(b[sj:j] or "0")
+        if an != bn:
+            return -1 if an < bn else 1
+    return 0
+
+
+def version_compare(a: str, b: str) -> int:
+    ea, ua, ra = _split_version(a)
+    eb, ub, rb = _split_version(b)
+    if ea != eb:
+        return -1 if ea < eb else 1
+    res = _compare_part(ua, ub)
+    if res:
+        return res
+    return _compare_part(ra, rb)
+
+
+def version_satisfies(have: str, op: str, want: str) -> bool:
+    if not op:
+        return True
+    res = version_compare(have, want)
+    return {
+        "=": res == 0, "==": res == 0,
+        ">=": res >= 0, "<=": res <= 0,
+        ">>": res > 0, ">": res > 0,
+        "<<": res < 0, "<": res < 0,
+    }.get(op, True)
+
+
+# ---------------------------------------------------------------------------
+# Debian package index + dependency resolution
+# ---------------------------------------------------------------------------
+DEP_RE = re.compile(
+    r"^\s*(?P<name>[^\s(:|,]+)(?::(?P<arch>[a-z0-9-]+))?"
+    r"\s*(?:\(\s*(?P<op><<|<=|>=|>>|=|<|>)\s*(?P<ver>[^)]+?)\s*\))?"
+    r"\s*(?:\[[^\]]*\])?\s*(?:<[^>]*>)?\s*$"
+)
+
+# Never fetch these: they are the OS itself, or provided by the base image.
+BUILTIN_SKIP = {
+    "libc6", "libc-bin", "libc-dev-bin", "base-files", "base-passwd", "bash",
+    "coreutils", "dash", "debconf", "debianutils", "diffutils", "dpkg", "gcc",
+    "g++", "libgcc-s1", "libstdc++6", "perl-base", "tar", "zlib1g",
+}
+
+
+class Stanza(dict):
+    """One package record from a Packages index."""
+
+    @property
+    def name(self) -> str:
+        return self["Package"]
+
+    @property
+    def version(self) -> str:
+        return self.get("Version", "")
+
+    @property
+    def arch(self) -> str:
+        return self.get("Architecture", "")
+
+    @property
+    def filename(self) -> str:
+        return self.get("Filename", "")
+
+    @property
+    def sha256(self) -> str:
+        return self.get("SHA256", "")
+
+    @property
+    def provides(self) -> list[str]:
+        out = []
+        for item in self.get("Provides", "").split(","):
+            item = item.strip()
+            if not item:
+                continue
+            out.append(item.split("(")[0].strip())
+        return out
+
+    def dep_groups(self) -> list[list[tuple[str, str, str]]]:
+        groups = []
+        for field in ("Pre-Depends", "Depends"):
+            for group in self.get(field, "").split(","):
+                alternatives = []
+                for alt in group.split("|"):
+                    match = DEP_RE.match(alt)
+                    if match:
+                        alternatives.append((
+                            match.group("name"),
+                            (match.group("op") or "").strip(),
+                            (match.group("ver") or "").strip(),
+                        ))
+                if alternatives:
+                    groups.append(alternatives)
+        return groups
+
+
+class DebIndex:
+    def __init__(self):
+        self.by_name: dict[str, list[Stanza]] = {}
+        self.by_provides: dict[str, list[Stanza]] = {}
+        self.loaded: list[str] = []
+
+    # -- loading ----------------------------------------------------------
+    def parse(self, text: str, origin: str = "") -> int:
+        count = 0
+        for chunk in re.split(r"\n\s*\n", text.replace("\r\n", "\n")):
+            if not chunk.strip():
+                continue
+            stanza = Stanza()
+            last_key = None
+            for line in chunk.split("\n"):
+                if line.startswith((" ", "\t")) and last_key:
+                    stanza[last_key] += "\n" + line.strip()
+                    continue
+                if ":" not in line:
+                    continue
+                key, _, value = line.partition(":")
+                last_key = key.strip()
+                stanza[last_key] = value.strip()
+            if "Package" not in stanza:
+                continue
+            if isinstance(stanza.get("Package"), str) and "\n" in stanza["Package"]:
+                # malformed concatenation: keep the first record only
+                stanza["Package"] = stanza["Package"].split("\n")[0]
+            stanza["_origin"] = origin
+            self.by_name.setdefault(stanza.name, []).append(stanza)
+            for provided in stanza.provides:
+                self.by_provides.setdefault(provided, []).append(stanza)
+            count += 1
+        return count
+
+    def load_mirror(self, mirror: str, security: str, suite: str, arch: str,
+                    components=("main",), quiet: bool = False) -> None:
+        sources = [
+            (f"{mirror}/dists/{suite}/{comp}/binary-{arch}/Packages.xz", f"{suite}/{comp}"),
+            (f"{mirror}/dists/{suite}-updates/{comp}/binary-{arch}/Packages.xz",
+             f"{suite}-updates/{comp}"),
+            (f"{security}/dists/{suite}-security/{comp}/binary-{arch}/Packages.xz",
+             f"{suite}-security/{comp}"),
+        ]
+        for url, label in sources:
+            try:
+                raw = http_get(url)
+            except RuntimeError as exc:
+                if not quiet:
+                    Color.warn(f"index unavailable ({label}): {exc}")
+                continue
+            try:
+                import lzma
+                text = lzma.decompress(raw).decode("utf-8", "replace")
+            except Exception:                          # noqa: BLE001 - try gzip/plain
+                if url.endswith(".xz"):
+                    try:
+                        import gzip
+                        text = gzip.decompress(raw).decode("utf-8", "replace")
+                    except Exception:
+                        continue
+                else:
+                    continue
+            added = self.parse(text, url)
+            self.loaded.append(f"{label}: {added} packages")
+            if not quiet:
+                Color.ok(f"index {label}: {added} packages")
+
+    # -- resolution -------------------------------------------------------
+    def candidates(self, name: str, op: str, want: str) -> list[Stanza]:
+        pool = list(self.by_name.get(name, []))
+        pool += [s for s in self.by_provides.get(name, []) if s not in pool]
+        if op:
+            pool = [s for s in pool if version_satisfies(s.version, op, want)]
+        return sorted(pool, key=lambda s: _VersionKey(s.version), reverse=True)
+
+    def resolve(self, roots: list[str], base: "BaseImage", arch: str) -> tuple[list[Stanza], list[str]]:
+        chosen: dict[str, Stanza] = {}
+        missing: list[str] = []
+        queue: list[tuple[str, str, str, str]] = [(n, "", "", "requested") for n in roots]
+        seen: set[tuple[str, str, str]] = set()
+
+        while queue:
+            name, op, want, why = queue.pop(0)
+            key = (name, op, want)
+            if key in seen:
+                continue
+            seen.add(key)
+
+            if base.satisfies(name, op, want):
+                continue
+            if name in BUILTIN_SKIP and not op:
+                continue
+            if name in chosen and (not op or version_satisfies(chosen[name].version, op, want)):
+                continue
+
+            cands = [c for c in self.candidates(name, op, want)
+                     if c.arch in (arch, "all")]
+            if not cands:
+                if name in chosen:
+                    continue
+                missing.append(f"{name}" + (f" ({op} {want})" if op else "") + f"  <- {why}")
+                continue
+            stanza = cands[0]
+            if stanza.name in chosen:
+                continue
+            chosen[stanza.name] = stanza
+            for group in stanza.dep_groups():
+                # pick the first alternative that the base image or the index can satisfy
+                picked = None
+                for alt_name, alt_op, alt_ver in group:
+                    if base.satisfies(alt_name, alt_op, alt_ver) or \
+                       self.candidates(alt_name, alt_op, alt_ver):
+                        picked = (alt_name, alt_op, alt_ver)
+                        break
+                if picked:
+                    queue.append((*picked, stanza.name))
+                else:
+                    missing.append(" | ".join(a[0] for a in group) + f"  <- {stanza.name}")
+
+        return list(chosen.values()), missing
+
+
+class _VersionKey:
+    """Sort key that orders Debian versions ascending."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: str):
+        self.value = value
+
+    def __lt__(self, other):
+        return version_compare(self.value, other.value) < 0
+
+    def __eq__(self, other):
+        return version_compare(self.value, other.value) == 0
+
+
+class BaseImage:
+    """Packages already present on the arena.ai VM (name -> version)."""
+
+    def __init__(self, packages: dict[str, str] | None = None):
+        self.packages = packages or {}
+
+    @classmethod
+    def load(cls, path: Path | None = None) -> "BaseImage":
+        path = path or BASE_IMAGE_LIST
+        packages: dict[str, str] = {}
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.split("#", 1)[0].strip()
+                if not line:
+                    continue
+                parts = line.split()
+                packages[parts[0]] = parts[1] if len(parts) > 1 else ""
+        return cls(packages)
+
+    def satisfies(self, name: str, op: str, want: str) -> bool:
+        if name not in self.packages:
+            return False
+        have = self.packages[name]
+        if not have:
+            return not op
+        return version_satisfies(have, op, want)
+
+
+# ---------------------------------------------------------------------------
+# profiles / spec
+# ---------------------------------------------------------------------------
+SPEC_PATH = REPO_ROOT / "tools" / "fetch" / "spec.json"
+
+DEFAULT_SPEC = {
+    "profiles": {
+        "cpp-base": [
+            "libx11-dev", "libxext-dev", "libxrender-dev", "libxi-dev",
+            "libxfixes-dev", "libxcursor-dev", "libxrandr-dev", "libxkbcommon-dev",
+            "libxkbcommon-x11-dev", "libxcb1-dev", "libxcb-xkb-dev",
+            "libfreetype-dev", "libfontconfig-dev", "zlib1g-dev", "libpng-dev",
+            "libjpeg-dev", "libtiff-dev", "libwebp-dev", "pkg-config",
+        ],
+        "cpp-gui": [
+            "libgtk-3-dev", "libglib2.0-dev", "libcairo2-dev", "libpango1.0-dev",
+            "libgdk-pixbuf-2.0-dev", "librsvg2-dev", "libxft-dev", "libepoxy-dev",
+        ],
+        "tauri": [
+            "libgtk-3-dev", "libwebkit2gtk-4.1-dev", "libjavascriptcoregtk-4.1-dev",
+            "libsoup-3.0-dev", "libayatana-appindicator3-dev", "librsvg2-dev",
+            "libssl-dev", "libxdo-dev", "libglib2.0-dev", "pkg-config",
+        ],
+        "gl": [
+            "libgl1", "libgl1-mesa-dri", "libglapi-mesa", "libglx-mesa0",
+            "libglx0", "libegl1", "libgles2", "libgl-dev", "libegl-dev",
+        ],
+        "display": [
+            "xvfb", "xauth", "x11-utils", "xfonts-base", "xfonts-utils",
+            "x11-common", "xterm",
+        ],
+        "debug": ["gdb", "libc6-dbg", "strace", "ltrace", "valgrind", "file"],
+        "full": [],
+    },
+    "rust": {
+        "version": "1.97.0",
+        "target": "x86_64-unknown-linux-gnu",
+        "components": ["rustc", "cargo", "rust-std", "clippy", "rustfmt"],
+    },
+    "crates": {
+        "sources": ["crates.io", "arena"],
+        "arena_repo": "Ulyanique/arena.crates",
+    },
+}
+
+
+def load_spec() -> dict:
+    if SPEC_PATH.exists():
+        try:
+            spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
+            merged = json.loads(json.dumps(DEFAULT_SPEC))
+            for key, value in spec.items():
+                if isinstance(value, dict) and isinstance(merged.get(key), dict):
+                    merged[key].update(value)
+                else:
+                    merged[key] = value
+            return merged
+        except json.JSONDecodeError as exc:
+            die(f"spec.json is not valid JSON: {exc}")
+    return DEFAULT_SPEC
+
+
+# ---------------------------------------------------------------------------
+# commands
+# ---------------------------------------------------------------------------
+def build_index(args) -> DebIndex:
+    preset = args.mirror
+    if preset in MIRROR_PRESETS:
+        mirror, security = MIRROR_PRESETS[preset], SECURITY_PRESETS[preset]
+    elif preset in ("", "offline"):
+        die("--mirror offline needs --index-file")
+    else:
+        base = preset.rstrip("/")
+        mirror = base
+        security = base.replace("/debian", "/debian-security") if "/debian" in base else base
+
+    index = DebIndex()
+    if args.index_file:
+        files = args.index_file if isinstance(args.index_file, list) else [args.index_file]
+        for path in files:
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+            Color.ok(f"index {path}: {index.parse(text, str(path))} packages")
+    else:
+        Color.info(f"loading Debian index ({preset}, suite {args.suite})")
+        index.load_mirror(mirror, security, args.suite, args.arch)
+    if not index.by_name:
+        die("no package index available - check your network or pass --index-file")
+    return index
+
+
+def cmd_debs(args) -> int:
+    spec = load_spec()
+    index = build_index(args)
+
+    profiles = spec.get("profiles", {})
+    roots: list[str] = []
+    for profile in args.profile:
+        if profile == "full":
+            # union of every profile, de-duplicated, order preserved
+            for name in profiles:
+                if name != "full":
+                    for pkg in profiles[name]:
+                        if pkg not in roots:
+                            roots.append(pkg)
+            continue
+        if profile not in profiles:
+            die(f"unknown profile '{profile}' (known: {', '.join(profiles)})")
+        roots += profiles[profile]
+    roots += args.add
+
+    if not roots:
+        die("nothing to fetch: pass --profile and/or --add <package>")
+
+    base = BaseImage.load(Path(args.base_image_file)) if not args.no_base_image else BaseImage()
+    Color.info(f"resolving closure for {len(roots)} requested packages "
+               f"({len(base.packages)} base-image packages skipped)")
+
+    selected, missing = index.resolve(roots, base, args.arch)
+
+    total = sum(int(s.get("Size", "0") or 0) for s in selected)
+    Color.head("Closure")
+    print(f"  packages to download : {len(selected)}")
+    print(f"  download size        : {human(total)}")
+    if missing:
+        print(f"  unresolved           : {len(missing)}")
+        for item in missing[:20]:
+            print(f"    - {item}")
+
+    if args.dry_run:
+        print()
+        for stanza in sorted(selected, key=lambda s: s.name):
+            print(f"  {stanza.name:<32} {stanza.version:<28} {stanza.arch}")
+        return 0
+
+    DEB_DIR.mkdir(parents=True, exist_ok=True)
+    jobs = []
+    for stanza in selected:
+        url = f"{args.pool_url.rstrip('/')}/{stanza.filename}" if args.pool_url else \
+              f"{_pool_base(args, stanza)}/{stanza.filename}"
+        dest = DEB_DIR / Path(stanza.filename).name
+        jobs.append((stanza, url, dest))
+
+    Color.head("Downloading")
+    done = 0
+    failed: list[str] = []
+
+    def work(job):
+        stanza, url, dest = job
+        changed, size = download(url, dest, stanza.sha256 or None)
+        record_source(dest.name, url=url, sha256=stanza.sha256 or sha256_file(dest),
+                      size=size, kind="deb",
+                      extra={"package": stanza.name, "version": stanza.version,
+                             "arch": stanza.arch, "suite": args.suite})
+        return stanza.name, stanza.version, changed, size
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures = {pool.submit(work, job): job for job in jobs}
+        for future in concurrent.futures.as_completed(futures):
+            stanza = futures[future][0]
+            try:
+                name, version, changed, size = future.result()
+                done += 1
+                mark = "added" if changed else "have "
+                print(f"  {mark} {name:<32} {version:<28} {human(size)}")
+            except Exception as exc:                    # noqa: BLE001
+                failed.append(f"{stanza.name}: {exc}")
+                Color.err(f"{stanza.name}: {exc}")
+
+    Color.head("Summary")
+    print(f"  downloaded : {done - len(failed)}")
+    print(f"  failed     : {len(failed)}")
+    if missing:
+        print(f"  unresolved : {len(missing)}")
+    print(f"  directory  : {DEB_DIR}")
+    print(f"  provenance : {SOURCES_JSON}")
+    if failed:
+        for item in failed:
+            Color.err(item)
+        return 1
+    if missing:
+        Color.warn("some dependencies could not be resolved; check the mirror or add them manually")
+        return 1
+    return 0
+
+
+def _pool_base(args, stanza: Stanza) -> str:
+    preset = args.mirror
+    if preset in MIRROR_PRESETS:
+        return MIRROR_PRESETS[preset]
+    return preset.rstrip("/")
+
+
+def cmd_rust(args) -> int:
+    spec = load_spec().get("rust", {})
+    version = args.version or spec.get("version", "1.97.0")
+    target = args.target or spec.get("target", "x86_64-unknown-linux-gnu")
+    components = args.components.split(",") if args.components else \
+        list(spec.get("components", ["rustc", "cargo", "rust-std"]))
+    source = args.source
+    TOOLCHAIN_DIR.mkdir(parents=True, exist_ok=True)
+
+    if source == "pypi":
+        return _rust_from_pypi(version, args)
+
+    Color.head(f"Rust {version} ({target}) from static.rust-lang.org")
+    base = f"https://static.rust-lang.org/dist"
+    failed = []
+    for component in components:
+        # rust-std is target specific, everything else is host specific.
+        if component == "rust-std":
+            name = f"rust-std-{version}-{target}.tar.xz"
+        elif component in ("rustc", "cargo", "clippy", "rustfmt", "rust-docs"):
+            name = f"{component}-{version}-{target}.tar.xz"
+        else:
+            name = f"{component}-{version}-{target}.tar.xz"
+        url = f"{base}/{name}"
+        dest = TOOLCHAIN_DIR / name
+        try:
+            checksum = http_get(url + ".sha256").decode().split()[0].strip()
+        except RuntimeError:
+            checksum = None
+            Color.warn(f"no .sha256 published for {name}")
+        try:
+            changed, size = download(url, dest, checksum)
+            print(f"  {'added' if changed else 'have '} {name:<52} {human(size)}")
+            record_source(name, url=url, sha256=checksum or sha256_file(dest), size=size,
+                          kind="rust", extra={"component": component, "version": version,
+                                              "target": target})
+        except RuntimeError as exc:
+            failed.append(name)
+            Color.err(str(exc))
+
+    # Convenience: the "install everything" order the VM installer expects.
+    print()
+    if failed:
+        Color.err(f"{len(failed)} component(s) failed; retry or adjust --version/--components")
+        return 1
+    Color.ok(f"Rust {version} components ready in {TOOLCHAIN_DIR}")
+    print(textwrap.indent(
+        "On the VM:\n"
+        "  sudo scripts/install-rust.sh            # unpacks vendor/toolchains/rust-*\n"
+        "  rustc --version && cargo --version", "  "))
+    return 0
+
+
+def _rust_from_pypi(version: str, args) -> int:
+    """Pull the user's arena-rust-toolchain wheels (toolchain split over packages)."""
+    Color.head(f"Rust {version} from PyPI (arena-rust-toolchain)")
+    try:
+        meta = json.loads(http_get(f"https://pypi.org/pypi/arena-rust-toolchain/{version}/json"))
+    except RuntimeError as exc:
+        die(f"cannot read PyPI metadata: {exc}")
+
+    urls = meta.get("urls", [])
+    # Companion data packages hold the split tar.zst payload; their exact names
+    # come from the wheel's Requires-Dist extras.
+    data_pkgs = [d for d in (meta.get("info", {}).get("requires_dist") or [])
+                 if "data" in d.lower()]
+    def _wheels_only(payload_urls):
+        # Each PyPI release ships a wheel *and* an sdist; the sdist of a data
+        # package is another ~95 MB copy of the same bytes.
+        return [(u["filename"], u["url"], u["digests"]["sha256"], u["size"])
+                for u in payload_urls if u.get("packagetype") == "bdist_wheel"]
+
+    wheels = _wheels_only(urls)
+    for dep in data_pkgs:
+        name = re.split(r"[\s;\[<>=!~]", dep.strip())[0]
+        try:
+            dep_meta = json.loads(http_get(f"https://pypi.org/pypi/{name}/{version}/json"))
+        except RuntimeError as exc:
+            Color.warn(f"cannot resolve {name}: {exc}")
+            continue
+        wheels.extend(_wheels_only(dep_meta.get("urls", [])))
+
+    # de-duplicate: extras can pull the same data package twice
+    seen = {}
+    for entry in wheels:
+        seen[entry[0]] = entry
+    wheels = sorted(seen.values())
+
+    out = TOOLCHAIN_DIR / "rust-pypi"
+    out.mkdir(parents=True, exist_ok=True)
+    total = 0
+    for filename, url, sha, size in wheels:
+        changed, got = download(url, out / filename, sha)
+        total += got
+        print(f"  {'added' if changed else 'have '} {filename:<52} {human(got)}")
+        record_source(filename, url=url, sha256=sha, size=got, kind="rust-wheel",
+                      extra={"version": version})
+
+    Color.ok(f"{len(wheels)} wheel(s), {human(total)} in {out}")
+    print(textwrap.indent(
+        "On the VM:\n"
+        "  sudo scripts/install-rust.sh --source pypi\n"
+        "  rustc --version && cargo --version", "  "))
+    return 0
+
+
+LOCK_PACKAGE_RE = re.compile(r"^\[\[package\]\]$", re.MULTILINE)
+
+
+def parse_cargo_lock(path: Path) -> list[dict]:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    packages = []
+    for block in LOCK_PACKAGE_RE.split(text)[1:]:
+        entry: dict[str, str] = {}
+        for line in block.splitlines():
+            key, _, value = line.strip().partition("=")
+            if not _ or not key:
+                continue
+            entry[key.strip()] = value.strip().strip('"')
+        if "name" in entry and "version" in entry:
+            packages.append(entry)
+    return packages
+
+
+def cmd_crates(args) -> int:
+    spec = load_spec()
+    lock = Path(args.lock)
+    if not lock.exists():
+        die(f"Cargo.lock not found: {lock}")
+
+    packages = parse_cargo_lock(lock)
+    wanted = []
+    skipped = []
+    for pkg in packages:
+        source = pkg.get("source", "")
+        if source.startswith("registry+https://github.com/rust-lang/crates.io-index"):
+            wanted.append(pkg)
+        elif source:
+            skipped.append(f"{pkg['name']} {pkg['version']} ({source.split('+')[0]})")
+
+    Color.head(f"Cargo.lock: {len(packages)} packages")
+    print(f"  crates.io    : {len(wanted)}")
+    print(f"  skipped      : {len(skipped)}  (git / local / other registries)")
+    for item in skipped[:10]:
+        print(f"    - {item}")
+
+    if args.dry_run:
+        for pkg in wanted:
+            print(f"  {pkg['name']:<32} {pkg['version']}")
+        return 0
+
+    CRATE_DIR.mkdir(parents=True, exist_ok=True)
+    arena_repo = (args.arena_repo or spec["crates"]["arena_repo"]).strip("/")
+    jobs = []
+    for pkg in wanted:
+        name, version = pkg["name"], pkg["version"]
+        filename = f"{name}-{version}.crate"
+        crates_io = f"https://static.crates.io/crates/{name}/{filename}"
+        arena = (f"https://raw.githubusercontent.com/{arena_repo}/main/"
+                 f"crates/{name}/{version}.crate")
+        url = crates_io if args.source == "crates.io" else arena
+        jobs.append((pkg, url, CRATE_DIR / filename))
+
+    Color.head("Downloading crates")
+    failed = []
+    done = 0
+
+    def work(job):
+        pkg, url, dest = job
+        expected = pkg.get("checksum") or None
+        try:
+            changed, size = download(url, dest, expected, retries=2)
+        except RuntimeError:
+            if args.source == "crates.io" and args.allow_arena_fallback:
+                fallback = (f"https://raw.githubusercontent.com/{arena_repo}/main/"
+                            f"crates/{pkg['name']}/{pkg['version']}.crate")
+                changed, size = download(fallback, dest, expected, retries=1)
+                url = fallback
+            else:
+                raise
+        record_source(dest.name, url=url, sha256=expected or sha256_file(dest), size=size,
+                      kind="crate", extra={"name": pkg["name"], "version": pkg["version"]})
+        return pkg["name"], pkg["version"], changed, size
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures = {pool.submit(work, job): job for job in jobs}
+        for future in concurrent.futures.as_completed(futures):
+            job = futures[future]
+            try:
+                name, version, changed, size = future.result()
+                done += 1
+                print(f"  {'added' if changed else 'have '} {name}-{version}.crate"
+                      f"{'':<20} {human(size)}")
+            except Exception as exc:                    # noqa: BLE001
+                failed.append(f"{job[0]['name']} {job[0]['version']}: {exc}")
+                Color.err(f"{job[0]['name']} {job[0]['version']}: {exc}")
+
+    Color.head("Summary")
+    print(f"  downloaded : {done}/{len(jobs)}")
+    print(f"  directory  : {CRATE_DIR}")
+    if failed:
+        for item in failed:
+            Color.err(item)
+        Color.warn("not every crate is on crates.io/arena.crates; "
+                   "git and path dependencies must be bundled manually")
+        return 1
+    Color.ok("all locked crates are bundled")
+    print(textwrap.indent(
+        "On the VM:\n"
+        "  scripts/install-crates.sh /path/to/project   # builds vendor/ + .cargo/config.toml\n"
+        "  cargo build --locked --offline", "  "))
+    return 0
+
+
+def cmd_github(args) -> int:
+    Color.head(f"GitHub release assets: {args.repo}@{args.tag}")
+    try:
+        release = json.loads(http_get(
+            f"https://api.github.com/repos/{args.repo}/releases/tags/{args.tag}"))
+    except RuntimeError:
+        release = json.loads(http_get(f"https://api.github.com/repos/{args.repo}/releases"))
+        release = next((r for r in release if r.get("tag_name") == args.tag), None)
+        if release is None:
+            die(f"release {args.tag} not found in {args.repo}")
+
+    out = Path(args.out) if args.out else TOOLCHAIN_DIR
+    out.mkdir(parents=True, exist_ok=True)
+    matched = 0
+    for asset in release.get("assets", []):
+        name = asset["name"]
+        if args.pattern and not any(
+                re.fullmatch(p.replace(".", r"\.").replace("*", ".*"), name)
+                for p in args.pattern):
+            continue
+        matched += 1
+        url = asset["browser_download_url"]
+        dest = out / name
+        changed, size = download(url, dest)
+        print(f"  {'added' if changed else 'have '} {name:<52} {human(size)}")
+        record_source(name, url=url, sha256=sha256_file(dest), size=size,
+                      kind="github", extra={"repo": args.repo, "tag": args.tag})
+    if not matched:
+        die("no asset matched --pattern")
+    Color.ok(f"{matched} asset(s) in {out}")
+    return 0
+
+
+def cmd_bundle(args) -> int:
+    out_dir = Path(args.out) if args.out else REPO_ROOT / "dist"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    target = out_dir / f"arena-libs-bundle-{stamp}.zip"
+
+    prune_sources()
+    Color.head("Building bundle")
+    files = []
+    for base in (VENDOR, MANIFEST, REPO_ROOT / "scripts", REPO_ROOT / "tools"):
+        if not base.exists():
+            continue
+        for path in base.rglob("*"):
+            if path.is_file() and path.suffix not in (".pyc",):
+                files.append(path)
+
+    Color.info(f"{len(files)} files, this takes a moment")
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for path in files:
+            zf.write(path, path.relative_to(REPO_ROOT).as_posix())
+        zf.writestr("BUNDLE-INFO.txt", textwrap.dedent(f"""\
+            arena.libs bundle
+            created : {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+            host    : {sys.platform}
+            files   : {len(files)}
+
+            Install on the arena.ai VM:
+              unzip {target.name} -d /path/to/arena.libs
+              cd /path/to/arena.libs && sudo scripts/bootstrap.sh && scripts/verify.sh
+            """))
+
+    digest = sha256_file(target)
+    (out_dir / f"{target.name}.sha256").write_text(f"{digest}  {target.name}\n", encoding="utf-8")
+    Color.ok(f"{target}  {human(target.stat().st_size)}")
+    print(f"  sha256 : {digest}")
+    print()
+    print("  Upload it to the VM, or push it as a GitHub release asset:")
+    print(f"    gh release create bundle-{stamp} {target} --repo <owner>/<repo>")
+    print("    # on the VM:")
+    print(f"    gh release download bundle-{stamp} --pattern '*.zip' --repo <owner>/<repo>")
+    return 0
+
+
+def cmd_doctor(args) -> int:
+    Color.head("Fetcher self-check")
+    print(f"  python      : {sys.version.split()[0]} ({sys.platform})")
+    print(f"  repository  : {REPO_ROOT}")
+    print(f"  vendor/deb  : {DEB_DIR.exists()} ({len(list(DEB_DIR.glob('*.deb'))) if DEB_DIR.exists() else 0} files)")
+    print(f"  toolchains  : {len(list(TOOLCHAIN_DIR.glob('*'))) if TOOLCHAIN_DIR.exists() else 0} artifacts")
+    print(f"  crates      : {len(list(CRATE_DIR.glob('*.crate'))) if CRATE_DIR.exists() else 0} archives")
+    print(f"  spec        : {SPEC_PATH.name if SPEC_PATH.exists() else 'built-in defaults'}")
+    base = BaseImage.load()
+    print(f"  base image  : {len(base.packages)} packages known")
+    print()
+    Color.info("checking hosts reachable from this machine")
+    hosts = {
+        "deb mirror": f"{MIRROR_PRESETS['snapshot']}/dists/bookworm/Release",
+        "security":   "https://security.debian.org/debian-security/dists/bookworm-security/Release",
+        "crates.io":  "https://static.crates.io/crates/cfg-if/cfg-if-1.0.0.crate",
+        "rust-lang":  "https://static.rust-lang.org/dist/channel-rust-stable.toml",
+        "pypi":       "https://pypi.org/pypi/arena-rust-toolchain/json",
+        "github":     "https://api.github.com/repos/Ulyanique/arena.crates",
+    }
+    failures = 0
+    for label, url in hosts.items():
+        try:
+            data = http_get(url, timeout=45)
+            print(f"  {label:<12} reachable ({len(data)} bytes)")
+        except RuntimeError as exc:
+            failures += 1
+            print(f"  {label:<12} FAILED: {exc}")
+    print()
+    if failures:
+        Color.warn(f"{failures} host(s) unreachable - some commands will fail")
+    else:
+        Color.ok("this machine can fetch everything the VM needs")
+    return 0
+
+
+def locate_artifact(filename: str) -> Path | None:
+    candidates = [
+        DEB_DIR / filename, TOOLCHAIN_DIR / filename, CRATE_DIR / filename,
+        TOOLCHAIN_DIR / "rust-pypi" / filename, VENDOR / filename,
+    ]
+    return next((c for c in candidates if c.exists()), None)
+
+
+def prune_sources(*, quiet: bool = False) -> int:
+    """Drop provenance entries whose file is gone (deleted pins, replaced versions)."""
+    if not SOURCES_JSON.exists():
+        return 0
+    try:
+        data = json.loads(SOURCES_JSON.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return 0
+    keep = {name: entry for name, entry in data.items() if locate_artifact(name)}
+    dropped = len(data) - len(keep)
+    if dropped:
+        SOURCES_JSON.write_text(json.dumps(dict(sorted(keep.items())), indent=2) + "\n",
+                                encoding="utf-8")
+        if not quiet:
+            Color.info(f"pruned {dropped} stale provenance entr"
+                       f"{'y' if dropped == 1 else 'ies'} from sources.json")
+    return dropped
+
+
+def cmd_verify(args) -> int:
+    Color.head("Verifying fetched artifacts")
+    prune_sources()
+    problems = 0
+    if SOURCES_JSON.exists():
+        data = json.loads(SOURCES_JSON.read_text(encoding="utf-8"))
+        for filename, entry in sorted(data.items()):
+            path = locate_artifact(filename)
+            if path is None:
+                Color.warn(f"missing: {filename}")
+                problems += 1
+                continue
+            if entry.get("sha256") and sha256_file(path) != entry["sha256"]:
+                Color.err(f"checksum mismatch: {path}")
+                problems += 1
+        print(f"  recorded artifacts: {len(data)}")
+    else:
+        Color.warn("manifest/sources.json does not exist yet - nothing to verify")
+
+    # Cargo.lock cross-check, if one was passed
+    if args.lock:
+        lock = Path(args.lock)
+        packages = [p for p in parse_cargo_lock(lock)
+                    if p.get("source", "").startswith("registry+")]
+        missing = [p for p in packages
+                   if not (CRATE_DIR / f"{p['name']}-{p['version']}.crate").exists()]
+        print(f"  lockfile crates   : {len(packages)}, missing {len(missing)}")
+        for pkg in missing[:20]:
+            Color.err(f"missing crate: {pkg['name']} {pkg['version']}")
+        problems += len(missing)
+
+    if problems:
+        Color.err(f"{problems} problem(s) found")
+        return 1
+    Color.ok("everything checks out")
+    return 0
+
+
+def cmd_selftest(args) -> int:
+    """Resolver tests that need no network - safe to run anywhere."""
+    Color.head("Resolver self-test")
+
+    fixture = textwrap.dedent("""\
+        Package: libfoo
+        Version: 1:2.3-1
+        Architecture: amd64
+        Depends: libbar (>= 1.0), libmissing | libbaz
+        Provides: libfoo-abi (= 1:2.3)
+        Filename: pool/main/libf/libfoo/libfoo_2.3-1_amd64.deb
+        SHA256: 1111
+        Size: 100
+
+        Package: libbar
+        Version: 1.2-3
+        Architecture: amd64
+        Filename: pool/main/libb/libbar/libbar_1.2-3_amd64.deb
+        SHA256: 2222
+        Size: 200
+
+        Package: libbaz
+        Version: 4.0-1
+        Architecture: all
+        Depends: libfoo
+        Filename: pool/main/libb/libbaz/libbaz_4.0-1_all.deb
+        SHA256: 3333
+        Size: 300
+        """)
+
+    checks = []
+
+    def check(name, condition):
+        checks.append((name, bool(condition)))
+        print(f"  {'PASS' if condition else 'FAIL'}  {name}")
+
+    check("version 1:2.3-1 == 1:2.3-1", version_compare("1:2.3-1", "1:2.3-1") == 0)
+    check("version 1.10 > 1.9", version_compare("1.10", "1.9") > 0)
+    check("version 1.0~rc1 < 1.0", version_compare("1.0~rc1", "1.0") < 0)
+    check("version 2.4.114-1+b1 >= 2.4.108", version_satisfies("2.4.114-1+b1", ">=", "2.4.108"))
+    check("version 1:1.2.13 != 1.2.13", version_compare("1:1.2.13", "1.2.13") != 0)
+
+    index = DebIndex()
+    index.parse(fixture, "fixture")
+    check("index parses 3 stanzas", len(index.by_name) == 3)
+    check("Provides indexed", "libfoo-abi" in index.by_provides)
+
+    # Alternative dependency: libmissing | libbaz.
+    # If the base image already provides libmissing, libbaz must NOT be pulled.
+    base = BaseImage({"libmissing": ""})
+    selected, missing = index.resolve(["libfoo"], base, "amd64")
+    names = {s.name for s in selected}
+    check("base image satisfies an alternative -> no extra download",
+          names == {"libfoo", "libbar"} and not missing)
+
+    # Without it, the second alternative must be pulled instead.
+    selected, missing = index.resolve(["libfoo"], BaseImage(), "amd64")
+    names = {s.name for s in selected}
+    check("alternative resolved from the index when base lacks it",
+          names == {"libfoo", "libbar", "libbaz"} and not missing)
+    check("dependency cycle terminates (libbaz -> libfoo)",
+          sum(1 for s in selected if s.name == "libfoo") == 1)
+
+    # Version pins: a too-new requirement must not be silently satisfied.
+    selected, missing = index.resolve(["libbar (>= 9.0)"], BaseImage(), "amd64")
+    check("unsatisfiable version pin is reported", not selected and missing)
+
+    # Provides: requesting a virtual name resolves to the provider.
+    selected, missing = index.resolve(["libfoo-abi"], BaseImage(), "amd64")
+    check("Provides are honoured", "libfoo" in {s.name for s in selected})
+
+    # Unknown package -> reported, not silently dropped.
+    selected, missing = index.resolve(["no-such-package"], BaseImage(), "amd64")
+    check("unknown package reported as missing", not selected and missing)
+
+    failed = [name for name, ok in checks if not ok]
+    print()
+    if failed:
+        Color.err(f"{len(failed)} of {len(checks)} checks failed")
+        return 1
+    Color.ok(f"{len(checks)} checks passed")
+    return 0
+
+
+def cmd_profiles(args) -> int:
+    spec = load_spec()
+    Color.head("Available profiles")
+    for name, packages in sorted(spec.get("profiles", {}).items()):
+        if name == "full":
+            continue
+        preview = ", ".join(packages[:4])
+        more = f" (+{len(packages) - 4} more)" if len(packages) > 4 else ""
+        print(f"  {name:<10} {preview}{more}")
+    print("  full       union of all of the above")
+    rust = spec.get("rust", {})
+    print(f"\n  rust       {rust.get('version')} components: "
+          f"{', '.join(rust.get('components', []))}")
+    print(f"  crates     sources: {', '.join(spec.get('crates', {}).get('sources', []))}")
+    print(f"\n  spec file  {SPEC_PATH} (edit it to add versions/packages)")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# entry point
+# ---------------------------------------------------------------------------
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="fetch_deps.py",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Download everything the arena.ai VM needs but cannot fetch itself.",
+        epilog=textwrap.dedent("""\
+            examples (Windows PowerShell):
+              py -3 tools\\fetch\\fetch_deps.py doctor
+              py -3 tools\\fetch\\fetch_deps.py profiles
+              py -3 tools\\fetch\\fetch_deps.py debs --profile cpp-gui --dry-run
+              py -3 tools\\fetch\\fetch_deps.py debs --add libxpm4 libsm6 x11-utils
+              py -3 tools\\fetch\\fetch_deps.py rust --version 1.97.0
+              py -3 tools\\fetch\\fetch_deps.py crates --lock C:\\work\\app\\Cargo.lock
+              py -3 tools\\fetch\\fetch_deps.py bundle
+            """),
+    )
+    sub = parser.add_subparsers(dest="command", required=False)
+
+    p = sub.add_parser("debs", help="resolve + download a Debian package closure")
+    p.add_argument("--profile", action="append", default=[],
+                   help="profile name from spec.json (repeatable)")
+    p.add_argument("--add", nargs="*", action="extend", default=[],
+                   help="extra package names (repeatable)")
+    p.add_argument("--mirror", default="snapshot",
+                   help=f"mirror preset or base URL (default snapshot = {DEFAULT_SNAPSHOT})")
+    p.add_argument("--suite", default=DEFAULT_SUITE)
+    p.add_argument("--arch", default=DEFAULT_ARCH)
+    p.add_argument("--pool-url", default="", help="override the download base URL")
+    p.add_argument("--base-image-file", default=str(BASE_IMAGE_LIST))
+    p.add_argument("--no-base-image", action="store_true",
+                   help="ignore what the VM already has (fetches everything)")
+    p.add_argument("--index-file", action="append", default=[],
+                   help="use a local Packages file instead of the network")
+    p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(func=cmd_debs)
+
+    p = sub.add_parser("rust", help="download the Rust toolchain")
+    p.add_argument("--version", default="", help="e.g. 1.97.0 (default from spec.json)")
+    p.add_argument("--target", default="", help="e.g. x86_64-unknown-linux-gnu")
+    p.add_argument("--components", default="",
+                   help="comma separated: rustc,cargo,rust-std,clippy,rustfmt")
+    p.add_argument("--source", choices=["rust-lang", "pypi"], default="rust-lang")
+    p.set_defaults(func=cmd_rust)
+
+    p = sub.add_parser("crates", help="download .crate files for a Cargo.lock")
+    p.add_argument("--lock", required=True)
+    p.add_argument("--source", choices=["crates.io", "arena"], default="crates.io")
+    p.add_argument("--arena-repo", default="")
+    p.add_argument("--no-arena-fallback", dest="allow_arena_fallback",
+                   action="store_false", default=True)
+    p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(func=cmd_crates)
+
+    p = sub.add_parser("github", help="download release assets from a GitHub repo")
+    p.add_argument("--repo", required=True, help="owner/name")
+    p.add_argument("--tag", required=True)
+    p.add_argument("--pattern", action="append", default=[],
+                   help="glob for asset names, repeatable (default: all)")
+    p.add_argument("--out", default="")
+    p.set_defaults(func=cmd_github)
+
+    p = sub.add_parser("bundle", help="zip vendor/ for upload to the VM")
+    p.add_argument("--out", default="")
+    p.set_defaults(func=cmd_bundle)
+
+    p = sub.add_parser("verify", help="re-check checksums of fetched artifacts")
+    p.add_argument("--lock", default="")
+    p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("doctor", help="self-check and host reachability")
+    p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser("profiles", help="list profiles from spec.json")
+    p.set_defaults(func=cmd_profiles)
+
+    p = sub.add_parser("selftest", help="offline resolver tests")
+    p.set_defaults(func=cmd_selftest)
+
+    args = parser.parse_args(argv)
+    if not getattr(args, "func", None):
+        parser.print_help()
+        return 0
+    try:
+        return args.func(args)
+    except KeyboardInterrupt:
+        Color.err("interrupted")
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

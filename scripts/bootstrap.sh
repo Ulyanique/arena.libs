@@ -9,15 +9,18 @@
 #   1. sanity-checks OS/architecture
 #   2. (optional) verifies vendored file checksums
 #   3. installs the vendored .deb set            -> scripts/install-debs.sh
-#   4. unpacks cmake / rustc / pdfium            -> scripts/install-toolchains.sh
-#   5. writes /etc/profile.d/arena-libs.sh and $ARENA_PREFIX/env.sh
-#   6. prints a capability report                -> scripts/doctor.sh
+#   4. unpacks cmake / pdfium / Xvfb             -> scripts/install-toolchains.sh
+#      plus the self-contained Xvfb builds        -> scripts/install-xvfb-static.sh
+#   5. installs Rust when a payload is present   -> scripts/install-rust.sh
+#   6. writes /etc/profile.d/arena-libs.sh and $ARENA_PREFIX/env.sh
+#   7. prints a capability report                -> scripts/doctor.sh
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 STRICT=0
 SKIP_DEBS=0
 SKIP_TOOLS=0
+SKIP_RUST=0
 CHECK_ONLY=0
 VERIFY_SUMS=0
 FORCE_TOOLS=0
@@ -27,10 +30,11 @@ while [ $# -gt 0 ]; do
         --strict)          STRICT=1 ;;
         --skip-debs)       SKIP_DEBS=1 ;;
         --skip-toolchains) SKIP_TOOLS=1 ;;
+        --skip-rust)       SKIP_RUST=1 ;;
         --check)           CHECK_ONLY=1 ;;
         --verify-checksums) VERIFY_SUMS=1 ;;
         --force)           FORCE_TOOLS=1 ;;
-        -h|--help)         sed -n '2,18p' "$0"; exit 0 ;;
+        -h|--help)         sed -n '2,22p' "$0"; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
     shift
@@ -81,6 +85,21 @@ else
     warn "skipping toolchain installation (--skip-toolchains)"
 fi
 
+# --- 3b. Self-contained X server -------------------------------------------
+if [ "$SKIP_TOOLS" = "0" ] && ls "$VENDOR_TOOLCHAIN_DIR"/xvfb-static-*.tar.gz >/dev/null 2>&1; then
+    "$REPO_ROOT/scripts/install-xvfb-static.sh" || warn "static Xvfb install had problems"
+fi
+
+# --- 3c. Rust ---------------------------------------------------------------
+if [ "$SKIP_RUST" = "0" ]; then
+    if ls "$VENDOR_TOOLCHAIN_DIR"/rust-pypi/arena_rust_toolchain*.whl >/dev/null 2>&1 \
+       || ls "$VENDOR_TOOLCHAIN_DIR"/rust-std-*.tar.xz >/dev/null 2>&1; then
+        "$REPO_ROOT/scripts/install-rust.sh" || warn "Rust install had problems"
+    else
+        warn "no Rust payload: skipping (Windows fetcher: fetch_deps.py rust --source pypi)"
+    fi
+fi
+
 # --- 4. Environment ---------------------------------------------------------
 head1 "Environment"
 PROFILE="/etc/profile.d/arena-libs.sh"
@@ -106,6 +125,7 @@ head1 "Next steps"
 cat <<EOF
   source $ARENA_PREFIX/env.sh          # non-login shells
   scripts/display.sh start             # virtual X display on :99
+  scripts/display.sh start --xvfb static-glx   # self-contained server with OpenGL
   scripts/verify.sh                    # build + run smoke tests
   scripts/run-in-display.sh --screenshot /tmp/app.png -- ./your-gui-app
 EOF

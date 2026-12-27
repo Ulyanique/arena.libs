@@ -3,6 +3,7 @@
 # screenshot capture.
 #
 #   scripts/display.sh start [--size WxHxD] [--display :N] [--gl-stub auto|on|off]
+#                             [--xvfb auto|system|static-glx|static-noglx]
 #   scripts/display.sh status
 #   scripts/display.sh stop [--display :N] [--all]
 #   scripts/display.sh env            # print `export DISPLAY=...` for eval
@@ -15,6 +16,7 @@ set -euo pipefail
 SIZE="1280x800x24"
 DISP=""
 GL_STUB="auto"
+XVFB_MODE="${XVFB_MODE:-auto}"
 ACTION="${1:-status}"; shift || true
 
 while [ $# -gt 0 ]; do
@@ -22,6 +24,7 @@ while [ $# -gt 0 ]; do
         --size)    SIZE="$2"; shift 2 ;;
         --display) DISP="$2"; shift 2 ;;
         --gl-stub) GL_STUB="$2"; shift 2 ;;
+        --xvfb)    XVFB_MODE="$2"; shift 2 ;;
         --all)     DISP="all"; shift ;;
         *) die "unknown argument: $1" ;;
     esac
@@ -44,9 +47,43 @@ is_running() {
     [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
 }
 
+# --- choose the X server ----------------------------------------------------
+STATIC_GLX="$ARENA_PREFIX/xvfb-static/glx/bin/Xvfb"
+STATIC_NOGLX="$ARENA_PREFIX/xvfb-static/noglx/bin/Xvfb"
+
+resolve_xvfb() {
+    case "$XVFB_MODE" in
+        system)
+            have Xvfb || die "Debian Xvfb is not installed (scripts/install-debs.sh)"
+            command -v Xvfb ;;
+        static-glx)
+            [ -x "$STATIC_GLX" ] || die "static glx Xvfb missing: scripts/install-xvfb-static.sh --flavor glx"
+            echo "$STATIC_GLX" ;;
+        static-noglx)
+            [ -x "$STATIC_NOGLX" ] || die "static noglx Xvfb missing: scripts/install-xvfb-static.sh --flavor noglx"
+            echo "$STATIC_NOGLX" ;;
+        auto)
+            # Prefer the packaged server (fonts, xauth, GL stack), then the
+            # self-contained builds, and let the GL stub handle the last case.
+            if have Xvfb && [ -z "$(unresolved_libs "$(command -v Xvfb)")" ]; then
+                command -v Xvfb
+            elif [ -x "$STATIC_GLX" ]; then
+                echo "$STATIC_GLX"
+            elif [ -x "$STATIC_NOGLX" ]; then
+                echo "$STATIC_NOGLX"
+            elif have Xvfb; then
+                command -v Xvfb          # will need the GL stub below
+            else
+                die "no Xvfb available: scripts/install-debs.sh or scripts/install-xvfb-static.sh"
+            fi ;;
+        *) die "unknown --xvfb value: $XVFB_MODE (auto|system|static-glx|static-noglx)" ;;
+    esac
+}
+
 # --- start ------------------------------------------------------------------
 start_display() {
-    have Xvfb || die "Xvfb not installed. Run: scripts/bootstrap.sh"
+    local server
+    server="$(resolve_xvfb)"
 
     [ -n "$DISP" ] || DISP="$(next_free_display)"
     case "$DISP" in :*) : ;; *) DISP=":$DISP" ;; esac
@@ -58,7 +95,8 @@ start_display() {
     fi
 
     local extra_env=()
-    local un; un="$(unresolved_libs "$(command -v Xvfb)")"
+    local un=""
+    case "$server" in *xvfb-static*) : ;; *) un="$(unresolved_libs "$server")" ;; esac
     if [ -n "$un" ]; then
         if grep -qx 'libGL\.so\.1' <<<"$un" && [ "$GL_STUB" != "off" ]; then
             warn "Xvfb needs libGL.so.1 (package libgl1 is not installed)"
@@ -84,8 +122,8 @@ start_display() {
     fi
 
     local log; log="$(logfile "$DISP")"
-    info "starting Xvfb on $DISP ($SIZE)"
-    env "${extra_env[@]}" Xvfb "$DISP" \
+    info "starting $server on $DISP ($SIZE)"
+    env "${extra_env[@]}" "$server" "$DISP" \
         -screen 0 "$SIZE" \
         -nolisten tcp \
         -ac \
@@ -94,6 +132,7 @@ start_display() {
     local pid=$!
     echo "$pid" > "$(pidfile "$DISP")"
     echo "$SIZE" > "$ARENA_STATE_DIR/display${DISP#:}.size"
+    echo "$server" > "$ARENA_STATE_DIR/display${DISP#:}.server"
 
     # Wait for the socket to appear (usually instant, 10 s is generous).
     for _ in $(seq 1 100); do
@@ -120,7 +159,8 @@ show_status() {
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
             local size="?"
             [ -f "$ARENA_STATE_DIR/display${d#:}.size" ] && size="$(cat "$ARENA_STATE_DIR/display${d#:}.size")"
-            printf 'running  %-5s pid %-8s %s\n' "$d" "$pid" "$size"
+            local server="?"; [ -f "$ARENA_STATE_DIR/display${d#:}.server" ] && server="$(basename "$(cat "$ARENA_STATE_DIR/display${d#:}.server")")"
+            printf 'running  %-5s pid %-8s %-12s %s\n' "$d" "$pid" "$size" "$server"
             echo "export DISPLAY=$d"
         else
             printf 'stale    %-5s pid %s (removing pid file)\n' "$d" "${pid:-?}"
@@ -160,7 +200,8 @@ stop_display() {
     else
         warn "display $target was not running"
     fi
-    rm -f "$pf" "$ARENA_STATE_DIR/display${target#:}.size" "$ARENA_STATE_DIR/Xauthority${target}"
+    rm -f "$pf" "$ARENA_STATE_DIR/display${target#:}.size" \
+          "$ARENA_STATE_DIR/display${target#:}.server" "$ARENA_STATE_DIR/Xauthority${target}"
 }
 
 case "$ACTION" in
@@ -173,6 +214,6 @@ case "$ACTION" in
                 pid="$(cat "$pf" 2>/dev/null || true)"
                 [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && { echo "export DISPLAY=:$(basename "$pf" .pid | sed 's/^display//')"; break; }
             done ;;
-    -h|--help|help) sed -n '2,14p' "$0" ;;
+    -h|--help|help) sed -n '2,16p' "$0" ;;
     *) die "unknown action: $ACTION (use start|stop|restart|status|env)" ;;
 esac

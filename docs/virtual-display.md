@@ -1,12 +1,13 @@
 # Virtual display
 
 Goal: run GUI applications and prove what they drew, on a VM with no GPU, no
-monitor, no window manager and no `libGL`.
+monitor and no window manager — including **OpenGL**, through Mesa llvmpipe.
 
 ## TL;DR
 
 ```bash
 ./scripts/display.sh start                     # Xvfb on :99, 1280x800x24
+./scripts/display.sh start --xvfb static-glx   # dependency-free server + OpenGL
 eval "$(./scripts/display.sh env)"             # export DISPLAY=:99
 ./my-app &                                     # your GUI app, headless
 ./scripts/screenshot.sh /tmp/shot.png --delay 2
@@ -32,44 +33,73 @@ see [Gotchas](#gotchas).
 | free-display selection | `:99` busy → `:100`, no collisions between parallel jobs |
 | socket wait loop | returns only when the display is *really* up |
 | `-ac` + optional `xauth` cookie | local clients connect without Xauthority hassle |
-| automatic GL stub | Xvfb starts even when `libGL.so.1` is absent |
+| server selection (`--xvfb auto\|system\|static-glx\|static-noglx`) | pick the packaged server, a self-contained one, or none at all |
+| automatic GL stub | last resort: Xvfb starts even when `libGL.so.1` is absent |
 | `env` subcommand | `eval "$(display.sh env)"` for shells that cannot inherit `DISPLAY` |
 
-## The `libGL.so.1` problem (and the stub)
+## Three servers, one selector
 
-Debian's `/usr/bin/Xvfb` has a hard `DT_NEEDED` on `libGL.so.1` because it carries
-the GLX extension. The `libgl1` package is **not** vendored, so on a pristine VM:
+| `--xvfb` | Binary | Size | Needs packages | GLX / OpenGL |
+|----------|--------|------|----------------|--------------|
+| `system` | `/usr/bin/Xvfb` 21.1.7 (vendored `.deb`) | — | yes (`libGL.so.1`, `libxfont2`, `libaudit1`, …) | yes, with the Mesa `.deb` set |
+| `static-glx` | `vendor/toolchains/xvfb-static-glx-llvmpipe-*.tar.gz` | 88 MB | **no**, static binary | yes, llvmpipe GL 4.5 |
+| `static-noglx` | `vendor/toolchains/xvfb-static-no-glx-*.tar.gz` | 4 MB | **no**, static binary | no (X11 + screenshots only) |
+| `auto` (default) | best available, in that order | | | |
+
+The static builds are the answer to "the VM cannot install packages at all":
+they are a single self-contained binary plus licenses, no `dpkg`, no root, no
+`ldd` dependencies.
+
+```bash
+scripts/install-xvfb-static.sh              # unpack both
+scripts/install-xvfb-static.sh --flavor glx # or just the OpenGL one
+./scripts/display.sh start --xvfb static-glx
+```
+
+## OpenGL
+
+Verified on a pristine VM with `examples/gl/gl_info.c`:
+
+```console
+$ ./scripts/display.sh start --xvfb static-glx
+$ gcc -O2 examples/gl/gl_info.c -o /tmp/gl_info -lGL -lX11 && /tmp/gl_info
+OpenGL works: vendor=Mesa/X.org renderer=llvmpipe (LLVM 15.0.6, 256 bits)
+              version=4.5 (Compatibility Profile) Mesa 22.3.6
+centre pixel: rgba(145,198,88,255)
+```
+
+What makes it work: `libgl1`, `libglx0`, `libglx-mesa0`, `libglapi-mesa`,
+`libgl1-mesa-dri` (the `swrast`/`llvmpipe` driver), `libdrm2` and `llvm15` are
+all in the vendor set, and `libgl-dev`/`mesa-common-dev` provide `/usr/include/GL`.
+It is **software** rendering: no Vulkan, no hardware acceleration, and heavy
+scenes are slow — but shaders, FBOs, and GL 4.5 core work.
+
+`doctor.sh` reports this as a separate capability:
+`OpenGL rendering: YES` (`CAP[opengl]`).
+
+## The old `libGL.so.1` problem (and the stub)
+
+`libgl1` used to be missing, and Debian's `/usr/bin/Xvfb` has a hard
+`DT_NEEDED` on `libGL.so.1`, so even 2D UI tests could not start:
 
 ```console
 $ Xvfb :99
 Xvfb: error while loading shared libraries: libGL.so.1: cannot open shared object file
 ```
 
-That kills headless UI testing even for purely 2D applications. Two fixes:
-
-**1. Emergency stub (works today, no OpenGL).**
+That is fixed now (the GL packages are vendored). The stub remains as a last
+resort for machines where `dpkg` cannot be used:
 
 ```bash
 ./scripts/xvfb-gl-stub.sh        # builds /opt/arena/libs/gl-stub/libGL.so.1
-./scripts/display.sh start       # picks it up automatically via LD_LIBRARY_PATH
+./scripts/display.sh start       # picks it up automatically
 ```
 
-The script reads the undefined `gl*` symbols of your `Xvfb` binary (310 of them
-on 21.1.7), emits empty bodies, and makes `glXGetProcAddressARB()` return `NULL`
-so the GLX extension disables itself cleanly instead of crashing. X11, XRender
-and Xft work; OpenGL, GLX and EGL do not exist. The stub is only injected into
-the Xvfb process — it is **not** installed system-wide and it cannot be picked up
-by your application unless you ask for it.
-
-**2. Proper fix (real GLX, from a networked machine).**
-
-```bash
-./scripts/fetch-vendor.sh --add libgl1 libglx0 libegl-mesa0 libgl1-mesa-dri
-# commit vendor/ + manifest/, then on the VM:
-sudo ./scripts/install-debs.sh --strict && ./scripts/xvfb-gl-stub.sh --force
-```
-
-Until then `doctor.sh` reports `virtual X display: PARTIAL` — 2D yes, OpenGL no.
+It reads the undefined `gl*` symbols of `Xvfb` (310 on 21.1.7), emits empty
+bodies, and makes `glXGetProcAddressARB()` return `NULL` so the GLX extension
+disables itself instead of crashing. **It is not OpenGL** — it only unblocks the
+loader. Prefer `--xvfb static-noglx` when you have no packages at all, and the
+Mesa `.deb` set when you need real GL.
 
 ## Gotchas
 

@@ -25,6 +25,13 @@ done
 declare -A CAP=()
 missing_core=0
 
+# With --json, stdout must carry nothing but the capability map: the human
+# report goes to stderr, the JSON is written back to the real stdout (fd 3).
+if [ "$JSON" = "1" ]; then
+    exec 3>&1
+    exec 1>&2
+fi
+
 chip() { # chip <name> <value> <status: ok|warn|bad>
     printf '  %-22s %-42s %s\n' "$1" "${2:--}" "$3"
 }
@@ -70,17 +77,40 @@ have node && chip node "$(node -v)" "ok" || chip node "-" "MISSING"
 have npm  && chip npm "$(npm -v 2>/dev/null)" "ok"
 have perl && chip perl "$(perl -e 'print $^V')" "ok"
 
-if have rustc; then
-    rst="$(rustc --version 2>/dev/null)"
-    std="$(find "$ARENA_PREFIX/rustc/lib/rustlib" /usr/lib/rustlib -name 'libstd-*.rlib' -print -quit 2>/dev/null)"
+RUST_BIN=""
+for candidate in "$ARENA_PREFIX/rust/prefix/bin" "$ARENA_PREFIX/rust/bin"; do
+    [ -x "$candidate/rustc" ] && { RUST_BIN="$candidate"; break; }
+done
+if [ -n "$RUST_BIN" ]; then
+    rst="$("$RUST_BIN/rustc" --version 2>/dev/null)"
+    std="$(find "$RUST_BIN/.." "$ARENA_PREFIX/rustc/lib/rustlib" /usr/lib/rustlib \
+            -name 'libstd-*.rlib' -print -quit 2>/dev/null)"
     if [ -n "$std" ]; then
-        chip rustc "$rst" "ok"; CAP[build_rust]=ok
+        chip rustc "$rst" "ok ($RUST_BIN)"; CAP[build_rust]=ok
     else
         chip rustc "$rst" "NO STD (E0463)"; CAP[build_rust]=partial
     fi
-    have cargo && chip cargo "$(cargo --version 2>/dev/null)" "ok" || chip cargo "-" "MISSING"
+    [ -x "$RUST_BIN/cargo" ] && chip cargo "$("$RUST_BIN/cargo" --version 2>/dev/null)" "ok" \
+        || chip cargo "-" "MISSING"
+    [ -x "$RUST_BIN/clippy-driver" ] && chip clippy "vendored" "ok" || chip clippy "-" "MISSING"
+elif have rustc; then
+    rst="$(rustc --version 2>/dev/null)"
+    std="$(find "$(rustc --print sysroot 2>/dev/null)/lib/rustlib" -name 'libstd-*.rlib' \
+            -print -quit 2>/dev/null || true)"
+    if [ -n "$std" ]; then
+        chip rustc "$rst" "ok ($(command -v rustc))"; CAP[build_rust]=ok
+    else
+        chip rustc "$rst" "NO STD (E0463)"; CAP[build_rust]=partial
+    fi
 else
-    chip rustc "-" "MISSING"; CAP[build_rust]=no
+    chip rustc "-" "MISSING (scripts/install-rust.sh)"; CAP[build_rust]=no
+fi
+
+crates_count="$(find "$REPO_ROOT/vendor/crates" -name '*.crate' 2>/dev/null | wc -l)"
+if [ "$crates_count" -gt 0 ]; then
+    chip crates "$crates_count archives" "vendored, offline builds possible"
+else
+    chip crates "0 archives" "MISSING (tools/arena_crates.py --lock ...)"
 fi
 
 for t in go javac java dotnet ruby php lua zig ghc ocaml swiftc kotlinc; do
@@ -103,6 +133,18 @@ if have Xvfb; then
 else
     chip Xvfb "-" "MISSING"; CAP[display]=no
 fi
+STATIC_GLX="$ARENA_PREFIX/xvfb-static/glx/bin/Xvfb"
+STATIC_NOGLX="$ARENA_PREFIX/xvfb-static/noglx/bin/Xvfb"
+if [ -x "$STATIC_GLX" ]; then
+    chip "Xvfb (static glx)" "$(du -h "$STATIC_GLX" | cut -f1)" "ok, no library dependencies"
+    CAP[display]=ok
+elif [ -x "$STATIC_NOGLX" ]; then
+    chip "Xvfb (static)" "$(du -h "$STATIC_NOGLX" | cut -f1)" "ok, no GLX"
+    [ "${CAP[display]:-no}" = "no" ] && CAP[display]=partial
+else
+    chip "Xvfb (static)" "-" "not installed (scripts/install-xvfb-static.sh)"
+fi
+
 for t in xvfb-run xauth xdpyinfo xwininfo xprop import convert identify fc-list; do
     if have "$t"; then chip "$t" "$(command -v "$t")" "ok"; else chip "$t" "-" "MISSING"; fi
 done
@@ -111,6 +153,19 @@ for lib in libX11.so.6 libxcb.so.1 libXext.so.6 libXrender.so.1 libXft.so.2 libX
     if lib_present "$lib"; then chip "$lib" "" "ok"; else chip "$lib" "" "MISSING"; fi
 done
 have import && CAP[screenshots]=ok || CAP[screenshots]=no
+
+# OpenGL needs headers, libGL, a DRI driver and a GLX-capable server.
+gl_missing=""
+[ -e /usr/include/GL/gl.h ] || gl_missing="$gl_missing headers"
+lib_present libGL.so.1 || gl_missing="$gl_missing libGL.so.1"
+swrast="$(find /usr/lib/x86_64-linux-gnu/dri -name 'swrast_dri.so' -print -quit 2>/dev/null || true)"
+[ -n "$swrast" ] || gl_missing="$gl_missing swrast_dri.so"
+[ -x "$STATIC_GLX" ] || [ "${CAP[display]:-no}" = "ok" ] || gl_missing="$gl_missing glx-server"
+if [ -z "$gl_missing" ]; then
+    chip OpenGL "llvmpipe" "ok (GLX, software rendering)"; CAP[opengl]=ok
+else
+    chip OpenGL "-" "MISSING:$gl_missing"; CAP[opengl]=no
+fi
 
 # --- debug / test -----------------------------------------------------------
 head1 "Debugging and testing"
@@ -183,7 +238,8 @@ verdict "CMake projects"      "${CAP[build_cmake]:-no}" "$([ "${CAP[build_cmake]
 verdict "compile Rust"        "${CAP[build_rust]:-no}"  "$([ "${CAP[build_rust]:-no}" = partial ] && echo 'libstd missing: only no_std works')"
 verdict "run Python"          "$(have python3 && echo ok || echo no)"
 verdict "run Node.js"         "$(have node && echo ok || echo no)"
-verdict "virtual X display"   "${CAP[display]:-no}" "$([ "${CAP[display]:-no}" = partial ] && echo '2D only; OpenGL unavailable')"
+verdict "virtual X display"   "${CAP[display]:-no}" "$([ "${CAP[display]:-no}" = partial ] && echo '2D only')"
+verdict "OpenGL rendering"    "${CAP[opengl]:-no}"  "$([ "${CAP[opengl]:-no}" = no ] && echo 'install the GL/mesa .deb set')"
 verdict "screenshots"         "${CAP[screenshots]:-no}"
 verdict "debug with gdb"      "${CAP[debugger]:-no}"
 
@@ -195,12 +251,13 @@ Provision or repair:   scripts/bootstrap.sh${C_RESET}
 EOF
 
 if [ "$JSON" = "1" ]; then
-    python3 - <<PY
+    python3 - >&3 <<PY
 import json
 print(json.dumps({
     "prefix": "$ARENA_PREFIX",
     "capabilities": {"build_c": "${CAP[build_c]:-no}", "build_cpp": "${CAP[build_cpp]:-no}",
                      "build_cmake": "${CAP[build_cmake]:-no}", "build_rust": "${CAP[build_rust]:-no}",
+                     "opengl": "${CAP[opengl]:-no}",
                      "display": "${CAP[display]:-no}", "screenshots": "${CAP[screenshots]:-no}",
                      "debugger": "${CAP[debugger]:-no}"},
 }, indent=2))

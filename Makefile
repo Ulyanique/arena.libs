@@ -10,8 +10,9 @@ SHELL := /usr/bin/env bash
 S     := scripts
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap debs toolchains pytools pytools-all gl-stub doctor verify \
-        audit manifest manifest-check display display-stop display-status screenshot clean
+.PHONY: help bootstrap debs toolchains rust xvfb-static crates fetch-help pytools \
+        pytools-all gl-stub doctor verify audit manifest manifest-check display \
+        display-stop display-status display-gl screenshot clean
 
 help: ## show this help
 	@printf '\narena.libs targets:\n\n'
@@ -25,8 +26,23 @@ bootstrap: ## install vendored packages + toolchains, write env, run doctor
 debs: ## install only the vendored .deb set
 	@$(S)/install-debs.sh
 
-toolchains: ## unpack only cmake/rustc/pdfium
+toolchains: ## unpack only cmake/pdfium (Rust has its own target)
 	@$(S)/install-toolchains.sh
+
+rust: ## install Rust (rustc+cargo+clippy+rustfmt) from the vendored pypi wheels
+	@$(S)/install-rust.sh
+
+rust-download: ## install Rust, downloading the wheels from PyPI first
+	@$(S)/install-rust.sh --source pypi --download
+
+xvfb-static: ## unpack the dependency-free Xvfb builds (glx + noglx)
+	@$(S)/install-xvfb-static.sh
+
+crates: ## vendor vendored .crate files into a project (PROJECT=/path, needs Cargo.lock)
+	@$(S)/install-crates.sh "$${PROJECT:?set PROJECT=/path/to/cargo/project}"
+
+fetch-help: ## how to fetch blocked dependencies on Windows
+	@sed -n '2,80p' tools/fetch/README.md
 
 pytools: ## add ninja/meson/pytest/... from PyPI (needs network)
 	@$(S)/install-pytools.sh --profile base
@@ -54,6 +70,9 @@ manifest-check: ## verify vendored files against the committed manifest
 
 display: ## start the virtual X display (prints: export DISPLAY=:99)
 	@$(S)/display.sh start
+
+display-gl: ## start the display with a GLX-capable server (OpenGL, llvmpipe)
+	@$(S)/display.sh start --xvfb static-glx
 
 display-stop: ## stop every managed virtual display
 	@$(S)/display.sh stop --all
