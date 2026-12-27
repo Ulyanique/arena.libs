@@ -45,6 +45,7 @@ Every entry below was observed on a real arena.ai VM. Start with
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `fetch-all.ps1` → *no usable Python 3.8+ interpreter found* | no Python on PATH, or an app-execution alias (Microsoft Store stub) shadowing it | run `powershell -File tools\fetch\fetch-all.ps1 -CheckPython` to see each probe; then `winget install --id Python.Python.3.12 -e`, or pass `-PythonExe C:\path\python.exe` |
+| `git push` rejected: *File … is 571.00 MB; this exceeds GitHub's file size limit of 100.00 MB* | the bundle is a single archive | `bundle --split 95` (or `-SplitMb 95`), commit the parts, `join` them on the VM |
 | `doctor` reports every host BLOCKED | corporate proxy / offline laptop | set `HTTPS_PROXY`, or use `--index-file` with a `Packages` file carried on a USB stick |
 | `debs` resolves 0 packages from `--index-file` | the file has no blank line between stanzas (some tools concatenate them) | re-download the index, or let the fetcher's built-in tolerance handle it (it keeps one record per stanza) |
 | bundle unpacking fails on Windows with a path error | `MAX_PATH` (260 chars) | use a short checkout such as `C:\src\arena.libs` |
@@ -84,7 +85,7 @@ Every entry below was observed on a real arena.ai VM. Start with
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `file: command not found` | not in the base image | `sudo ./scripts/install-debs.sh`; if still absent, `readelf`/`objdump`/`ldd` cover most needs |
-| `gdb`/`strace`/`valgrind` missing | not vendored | build with `-g -fsanitize=address,undefined`, use core dumps (`ulimit -c unlimited` + `addr2line`), or add gdb via `fetch-vendor.sh` |
+| `gdb`/`strace`/`valgrind` missing | not in committed `vendor/` yet (`fetch-all.ps1` fetches `debug` by default) | build with `-g -fsanitize=address,undefined`, use core dumps (`ulimit -c unlimited` + `addr2line`), or carry a `fetch-all.ps1` bundle over |
 | ImageMagick refuses to convert PDF (`not authorized`) | Debian's `policy.xml` blocks the PDF coder (Ghostscript dependency) | use PDFium (`$PDFIUM_ROOT`) instead of `convert` for PDF work |
 | clock/locale weirdness in tests | container locale is `C`, TZ is UTC | set `TZ=UTC LC_ALL=C.UTF-8` explicitly in tests |
 | `sha256sum -c` fails after a `git clone` | a vendored file was truncated or transformed | re-clone; never let a text-mode tool touch `vendor/` (`.gitattributes` marks them `binary`) |

@@ -21,7 +21,7 @@ tools/fetch/
 ## 0. One command (PowerShell)
 
 If you just want "everything the VM cannot download", run this and skip to
-section 2 for the carry-over:
+section 1 for the carry-over:
 
 ```powershell
 git clone https://github.com/Ulyanique/arena.libs
@@ -29,10 +29,14 @@ cd arena.libs
 powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
 ```
 
-Defaults: check the host, download the four essential `.deb` profiles
-(`cpp-base`, `display`, `gl`, `pdf`), the Rust toolchain, verify every checksum,
-and build `dist\arena-libs-bundle-<stamp>.zip`. Progress is printed as
-`[3/6] ...`, and a transcript is kept in `dist\fetch-<stamp>.log`.
+Defaults (from `spec.json` → `default_profiles`): check the host, download the
+five essential `.deb` profiles (`cpp-base`, `display`, `gl`, `pdf`, `debug`),
+the Rust toolchain, verify every checksum, and build a lean, split
+`dist\arena-libs-bundle-<stamp>.zip`. `debug` adds `gdb`, `libc6-dbg`, `strace`,
+`ltrace`, `valgrind` and `file` (+~25 MB; if `libpython3.11`/`libc6-dbg` pins
+drift slightly from the VM base image, `bootstrap.sh`'s default graceful mode
+still installs them while `--strict` skips drifted pins). Progress is printed
+as `[3/6] ...`, and a transcript is kept in `dist\fetch-<stamp>.log`.
 
 | Flag | Effect |
 |---|---|
@@ -44,6 +48,8 @@ and build `dist\arena-libs-bundle-<stamp>.zip`. Progress is printed as
 | `-DryRun` | resolve and print the plan, download nothing |
 | `-SkipDebs` / `-SkipRust` / `-SkipBundle` / `-SkipVerify` | turn steps off |
 | `-OutDir D:\drop` | put the bundle somewhere else |
+| `-SplitMb 95` | also cut the bundle into parts under 100 MB (default; `0` = one archive) |
+| `-Full` | carry the Rust wheels (~282 MB) too; the default is a **lean** bundle, since the VM downloads Rust from PyPI itself |
 | `-PythonExe "C:\...\python.exe"` | use a specific interpreter when auto-detection fails |
 | `-CheckPython` | print how Python was located (or why not), download nothing |
 
@@ -119,8 +125,112 @@ sudo scripts/gen-manifest.sh    # records checksums of the newly fetched .deb fi
 `README*` and `AGENTS.md` (everything `verify.sh` needs) and writes a `.sha256`
 next to the archive. Generated directories — `examples/rust-offline/vendor`,
 `target`, `.cargo`, `__pycache__` — are skipped, and the executable bit of
-`scripts/*.sh` is preserved so the tree still runs after `unzip`. Upload it with whatever you normally use (the
-arena.ai file panel, `scp`, a GitHub release asset, a gist…).
+`scripts/*.sh` is preserved so the tree still runs after `unzip`. Carry it over
+with the arena.ai file panel, `scp`, or a repository the VM can `git clone` —
+**not as a GitHub release asset**: `release-assets.githubusercontent.com` is
+blocked on the VM, so `gh release download` fails there even if the upload
+succeeded.
+
+### Lean bundles: do not carry what the VM can download
+
+`pypi.org` and `registry.npmjs.org` are reachable from the VM, so the Rust
+wheels (282 MB) never need to travel — and the sealed `rustc-1.97.0-*.tar.xz`
+(77 MB) is useless anyway because it contains no `libstd`. `bundle --lean`
+leaves both out and `bootstrap.sh` installs Rust with
+`install-rust.sh --source pypi --download` when no payload is present:
+
+```powershell
+py -3 tools\fetch\fetch_deps.py bundle --lean --split 95
+# lean: leaving out 359.7 MiB the VM can fetch itself
+```
+
+Measured: 571 MB → **~211 MB** (a VM-side run without wheels: 236 MB → 159 MB).
+`fetch-all.ps1` does this by default; `-Full` puts the wheels back for an offline
+target. On the VM the fallback downloads 283 MB from PyPI in about 20 seconds and
+installs a working `rustc`/`cargo`, after which `scripts/verify.sh` is 18/18 again.
+
+### Git as the transport: the 100 MB per-file limit
+
+GitHub rejects any file over **100 MB**, and a real bundle is 500–600 MB (191
+`.deb`, 282 MB of Rust wheels). `--split` therefore cuts the archive into
+fixed-size parts next to it and writes `<name>.parts.json` with the size and
+sha256 of every part plus the sha256 of the whole:
+
+```powershell
+py -3 tools\fetch\fetch_deps.py bundle --split 95
+#   arena-libs-bundle-<stamp>.zip.part-000   95.0 MiB
+#   arena-libs-bundle-<stamp>.zip.part-001   95.0 MiB
+#   arena-libs-bundle-<stamp>.zip.part-002   46.2 MiB
+#   arena-libs-bundle-<stamp>.zip.parts.json
+```
+
+Already have a single big archive? Cut it without rebuilding:
+
+```powershell
+py -3 tools\fetch\fetch_deps.py split dist\arena-libs-bundle-<stamp>.zip --size 95
+```
+
+On the VM, either with the fetcher (verifies each part, then the whole):
+
+```bash
+python3 tools/fetch/fetch_deps.py join arena-libs-bundle-<stamp>.zip.parts.json --out /tmp/bundle.zip
+unzip /tmp/bundle.zip -d ~/arena.libs
+```
+
+or with plain tools — the lexicographic order of `part-000`, `part-001`, … is
+the correct order:
+
+```bash
+cat arena-libs-bundle-<stamp>.zip.part-* > /tmp/bundle.zip
+sha256sum /tmp/bundle.zip        # compare with <name>.zip.sha256
+```
+
+`dist/` is gitignored, so committing the parts needs `git add -f`, and they
+belong in a **throwaway repository** — 600 MB in history stays 600 MB forever:
+
+```powershell
+mkdir C:\src\carry ; cd C:\src\carry ; git init -b main
+copy ..\arena.libs\dist\arena-libs-bundle-*.zip.part-* .
+copy ..\arena.libs\dist\arena-libs-bundle-*.zip.parts.json .
+git add -A ; git commit -m "bundle parts"
+git remote add origin https://github.com/<you>/arena-carry.git
+git push -u origin main          # 7 x ~95 MB; push one part per commit if the link is slow
+```
+
+```bash
+# on the VM, then delete the repository - nothing stays anywhere
+git clone --depth 1 https://github.com/<you>/arena-carry /tmp/carry
+cd ~/arena.libs && python3 tools/fetch/fetch_deps.py join /tmp/carry/*.parts.json --out /tmp/bundle.zip
+```
+
+### Collapsing a repository to a single commit
+
+To replace all history with one commit that holds the current tree (verified on
+a clone: 14 commits → 1, `git diff` against the old head is empty):
+
+```bash
+git branch backup-before-squash          # local safety net
+git checkout --orphan clean
+git add -A
+git commit -m "arena.libs: current state"
+git branch -M main                       # rename the orphan to the target name
+git push --force-with-lease origin main
+git remote remove origin                 # only then do old objects become collectable
+git reflog expire --expire=now --all && git gc --prune=now
+```
+
+Caveats worth knowing before running it:
+
+- force-pushing a PR branch keeps the PR open but rewrites its commits — earlier
+  review comments become "outdated"; the PR shows one commit;
+- GitHub keeps the unreachable blobs for a while (`git gc` locally does not
+  shrink the server); the only complete purge is deleting and recreating the
+  repository, or asking GitHub support;
+- squashing does **not** make a big repository small: the size here is the
+  content (`vendor/` ~476 MB → ~237 MB packed), not the commit count. To get
+  smaller, drop files from the tree, not commits from the history —
+  `git filter-repo --path dist/ --invert-paths` removes a path from every
+  commit (`pip install git-filter-repo`).
 
 > Keep the checkout short: `C:\src\arena.libs`, not
 > `C:\Users\Your.Name\Documents\Projects\…`. Windows still hits `MAX_PATH` when
@@ -134,7 +244,7 @@ arena.ai file panel, `scp`, a GitHub release asset, a gist…).
 |---------|--------------|
 | `doctor` | Probes every host this repo depends on and prints reachable/blocked. Run it first; a corporate proxy changes the answer. |
 | `profiles` | Lists the package profiles defined in `spec.json`. |
-| `debs --profile NAME` | Resolves a package set **with the full dependency closure** (Debian version comparison, `Provides`, alternatives) and downloads the `.deb` files into `vendor/deb/bookworm/amd64/`. |
+| `debs --profile NAME` | Resolves a package set **with the full dependency closure** (Debian version comparison, `Provides`, alternatives) and downloads the `.deb` files into `vendor/deb/bookworm/amd64/`. Pass `--profile default` for `spec.json`'s `default_profiles`. |
 | `debs --add pkg --add pkg2` | Same, for explicit package names instead of a profile (repeatable). |
 | `rust` | Downloads the Rust toolchain: `--source pypi` (the `arena-rust-toolchain` wheels, recommended) or the official `static.rust-lang.org` tarballs (`rustc`, `cargo`, `rust-std`, `clippy`, `rustfmt`). |
 | `stacks --name go --name jdk` | Language runtimes the VM cannot reach: `go`, `jdk`, `dotnet`, `php`, `devtools` (jq, rg, fzf, gh, yq). Resolves GitHub releases through the API, so the exact asset names always match. |
@@ -142,8 +252,10 @@ arena.ai file panel, `scp`, a GitHub release asset, a gist…).
 | `crates --lock Cargo.lock` | Parses `Cargo.lock`, downloads every `.crate` into `vendor/crates/`, verifies SHA-256 against the lockfile. Sources: `crates.io` when reachable, `Ulyanique/arena.crates` otherwise. |
 | `github --repo owner/name --pattern '*.zip'` | Downloads release assets (useful for prebuilt binaries). Note: release assets are **blocked on the VM**, so this is a Windows-only capability. |
 | `verify` | Re-checks every file recorded in `manifest/sources.json` against its SHA-256. |
-| `bundle` | Packs everything for the trip to the VM. |
-| `selftest` | 16 self-checks of the resolver, the index loader and the parsers. Run it after editing the script. |
+| `bundle [--split 95]` | Packs everything for the trip to the VM; `--split` also cuts it into committable parts. |
+| `split <archive> --size 95` | Cuts a bundle produced earlier into committable parts. |
+| `join <*.parts.json>` | Reassembles a split bundle, verifying every checksum. |
+| `selftest` | 22 self-checks of the resolver, the index loader, the parser, default profiles and the split/join round trip. Run it after editing the script. |
 
 Common flags: `--dry-run` (resolve and print, download nothing), `--jobs N`
 (default 4), `--out DIR`, `--index-file PATH` (use a local `Packages` file
@@ -158,40 +270,41 @@ The script never hardcodes a version. `spec.json` holds the pins:
 
 ```json
 {
-  "mirror": {
-    "snapshot": "20260610T000000Z",
-    "suite": "bookworm",
-    "arch": "amd64"
-  },
+  "default_profiles": ["cpp-base", "display", "gl", "pdf", "debug"],
   "profiles": {
-    "cpp-base": ["build-essential", "cmake", "..."],
-    "cpp-gui":  ["libgtk-3-dev", "libgtk-3-0", "..."]
+    "cpp-base": ["libx11-dev", "libxext-dev", "pkg-config", "..."],
+    "cpp-gui":  ["libgtk-3-dev", "libglib2.0-dev", "..."],
+    "debug":    ["gdb", "libc6-dbg", "strace", "ltrace", "valgrind", "file"]
   },
   "rust": {
     "version": "1.97.0",
     "target": "x86_64-unknown-linux-gnu",
-    "components": ["rustc", "cargo", "rust-std", "clippy", "rustfmt"],
-    "sources": ["crates.io", "arena"]
+    "components": ["rustc", "cargo", "rust-std", "clippy", "rustfmt"]
+  },
+  "crates": {
+    "sources": ["crates.io", "arena"],
+    "arena_repo": "Ulyanique/arena.crates"
   }
 }
 ```
 
 Asked for "Rust 1.98" or "GTK 3.24.38"? Change the pin (or pass
-`--version`/`--add`) and the next run fetches that instead. The snapshot date
-matches the VM's `sources.list`, which keeps the `-dev` pins compatible with the
-already-installed runtime libraries.
+`--version`/`--add`) and the next run fetches that instead. The fetcher defaults
+to `snapshot.debian.org` (`20260610T000000Z`, matching the VM's `sources.list`)
+to keep `-dev` pins aligned with the already-installed runtime libraries.
 
 Profiles:
 
 | Profile | For | Adds |
 |---------|-----|------|
-| `cpp-base` | plain C/C++ | compilers, `cmake`, `ninja`, `pkg-config`, `libc6-dev` |
+| `cpp-base` | plain C/C++ (default) | X11/XCB/image `-dev` headers, `pkg-config` |
 | `cpp-gui` | GTK3/Qt-ish desktop apps, WebKitGTK, Tauri | `libgtk-3-dev` and its ~40-package closure |
 | `tauri` | Tauri 2 toolchains | `cpp-gui` + WebKitGTK/`libsoup-3` + `librsvg2` + `libssl-dev` |
-| `gl` | OpenGL/GLX applications | `libgl1-mesa-dri`, `libglx-mesa0`, `libgl-dev`, `libegl1` |
-| `display` | virtual display, screenshots | `xvfb`, `xauth`, `x11-utils`, fonts |
-| `debug` | debugging | `gdb`, `strace`, `ltrace`, `valgrind` |
-| `pdf` | PDF work | `libpdfium`-adjacent deps (PDFium itself is vendored) |
+| `gl` | OpenGL/GLX applications (default) | `libgl1-mesa-dri`, `libglx-mesa0`, `libgl-dev`, `libegl1` |
+| `display` | virtual display, screenshots (default) | `xvfb`, `xauth`, `x11-utils`, `xdotool`, fonts |
+| `debug` | debugging (default, +~25 MB) | `gdb`, `libc6-dbg`, `strace`, `ltrace`, `valgrind`, `file` |
+| `pdf` | PDF work (default) | `libpdfium`-adjacent deps (PDFium itself is vendored) |
+| `default` | `fetch-all.ps1` default | `default_profiles` (`cpp-base`, `display`, `gl`, `pdf`, `debug`) |
 | `full` | everything above | union, minus what the base image already ships |
 
 `manifest/base-image-packages.txt` records the 273 packages a vanilla arena.ai
@@ -299,7 +412,7 @@ checks before installing anything.
 | Symptom | Cause / fix |
 |---------|-------------|
 | `doctor` shows everything BLOCKED | Corporate proxy or offline laptop. Point `HTTPS_PROXY` at the proxy, or use `--index-file` with a `Packages` file you carry on a USB stick. |
-| `UnicodeDecodeError` on a `Release` file | Old Python; use `py -3` (3.8+) rather than a 3.6 system install. |
+| `UnicodeDecodeError` on a `Release` file | Old Python; use `py -3` (3.8+) rather than an older system install. |
 | `debs` resolves 0 packages | The snapshot does not carry that name for bookworm/amd64. Try `--add` with the exact `apt-cache search` name, or `--index-file` with a local index. |
 | `crates` reports checksum mismatch | The lockfile was generated against a different registry state. Re-run `cargo update -p <crate>` (on a networked machine) and fetch again. |
 | Bundle is huge | Add `--no-base-image` is the default; drop a profile, or `--jobs 1` to see what dominates. The Rust wheels alone are 283 MB. |

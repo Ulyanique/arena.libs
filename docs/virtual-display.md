@@ -42,7 +42,7 @@ see [Gotchas](#gotchas).
 | `--xvfb` | Binary | Size | Needs packages | GLX / OpenGL |
 |----------|--------|------|----------------|--------------|
 | `system` | `/usr/bin/Xvfb` 21.1.7 (vendored `.deb`) | — | yes (`libGL.so.1`, `libxfont2`, `libaudit1`, …) | yes, with the Mesa `.deb` set |
-| `static-glx` | `vendor/toolchains/xvfb-static-glx-llvmpipe-*.tar.gz` | 88 MB | **no**, static binary | yes, llvmpipe GL 4.5 |
+| `static-glx` | `vendor/toolchains/xvfb-static-glx-llvmpipe-*.tar.gz` | 34 MB | **no**, static binary | yes, llvmpipe GL 4.5 |
 | `static-noglx` | `vendor/toolchains/xvfb-static-no-glx-*.tar.gz` | 4 MB | **no**, static binary | no (X11 + screenshots only) |
 | `auto` (default) | best available, in that order | | | |
 

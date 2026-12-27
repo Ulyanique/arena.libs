@@ -42,7 +42,11 @@ Nothing in `scripts/` may touch the network. The one script that does,
 | Provisioning | `scripts/bootstrap.sh` → `install-debs.sh`, `install-toolchains.sh`, `install-xvfb-static.sh`, `install-rust.sh` | turn a fresh VM into a build machine |
 | Environment | `scripts/env.sh`, `/etc/profile.d/arena-libs.sh` | make toolchains visible in non-login shells |
 | Runtime | `scripts/display.sh`, `run-in-display.sh`, `screenshot.sh`, `xvfb-gl-stub.sh` | virtual display lifecycle, three selectable servers (`--xvfb`) |
-| Truth | `scripts/doctor.sh`, `verify.sh` | what works, proven by building and rendering |
+| Online side | `scripts/provision-online.sh` → `install-pytools.sh`, `install-rust.sh`, `install-node-tools.sh`, `install-browser.sh`, `install-runtimes.sh` | everything the VM can fetch itself (PyPI + npm): Python tools, Rust, bun/deno/tsc/esbuild, headless Chromium, Go/JRE/uv |
+| Browser | `scripts/browser.sh`, `tools/browser/cli.mjs` | screenshot / pdf / text / `check` with text, selector and console-error assertions |
+| Truth | `scripts/doctor.sh`, `verify.sh`, `resources.sh` | what works (build + render), and what the machine physically has (CPU/RAM/disk/GPU/KVM) |
+| Vendor hygiene | `tools/vendor-audit.py`, `tools/prune_debs.py`, `scripts/audit-deps.sh`, `scripts/prune-debs.sh` | closure checks, install order, and removal of superseded `.deb` versions |
+| Transport | `tools/fetch/fetch_deps.py bundle|split|join` | zip the tree, cut it under GitHub's 100 MB per-file limit, reassemble with checksums |
 
 ## Provisioning flow
 
@@ -87,8 +91,8 @@ and get a user-local install (dpkg aside).
 ## Why a python dependency resolver instead of `apt`
 
 `apt-get -f install` needs an index and a mirror. `dpkg -i *.deb` gives no
-pre-flight information at all: it will happily unpack 85 packages, fail to
-configure 18 of them, and leave you reading `/var/log/dpkg.log` to find out why
+pre-flight information at all: it will happily unpack 103 packages, fail to
+configure 21 of them, and leave you reading `/var/log/dpkg.log` to find out why
 builds fail later. `tools/vendor-audit.py` answers the same questions locally in
 300 ms, understands `Provides`, version operators, architecture qualifiers and
 alternatives (`a | b`), and prints the fix instead of an error code.
@@ -96,17 +100,80 @@ alternatives (`a | b`), and prints the fix instead of an error code.
 ## Verify flow
 
 ```
-verify.sh
- ├─ gcc        → examples/c/hello.c            → run
- ├─ g++        → examples/cpp/hello.cpp        → run
- ├─ cmake      → examples/cmake                → configure, build, ctest
- ├─ python3    → examples/python/hello.py      → run
- ├─ node       → examples/node/hello.mjs       → run
- ├─ X11        → examples/x11/window.c         → run on Xvfb + screenshot + colour check
- ├─ pdfium     → examples/pdfium/pdf_pages.c   → open a generated PDF
- ├─ rustc      → examples/rust/hello.rs        → PASS or SKIP (E0463 = no libstd)
- └─ display    → display.sh start/stop
+verify.sh (18 checks, --only / --json / --keep / --list)
+ ├─ c          → examples/c/hello.c                 → compile + run
+ ├─ cpp        → examples/cpp/hello.cpp             → compile + run
+ ├─ cmake      → examples/cmake                     → configure, build, ctest
+ ├─ python3    → examples/python/hello.py           → run
+ ├─ node       → examples/node/hello.mjs            → run
+ ├─ x11        → examples/x11/window.c              → Xvfb + screenshot + colour check
+ ├─ pdfium     → examples/pdfium/pdf_pages.c        → open a generated PDF
+ ├─ rust       → examples/rust/hello.rs             → PASS or SKIP (E0463 = no libstd)
+ ├─ cargo      → cargo --version                    → PASS or SKIP
+ ├─ crates     → examples/rust-offline              → cargo build --locked --offline
+ ├─ gl         → examples/gl/gl_info.c              → GLX context + llvmpipe pixel check
+ ├─ go         → examples/go/hello.go               → compile + run
+ ├─ bun        → examples/ts/hello.ts               → direct TS execution
+ ├─ deno       → examples/ts/hello.ts               → direct TS execution
+ ├─ nodetools  → examples/ts/hello.ts               → esbuild bundle + tsc --noEmit
+ ├─ browser    → examples/browser/dashboard.html    → screenshot + assertions + PDF + console gate
+ ├─ zig        → examples/c/hello.c                 → zig cc compile + run
+ └─ display    → display.sh start/stop              → socket up + clean teardown
 ```
 
 A check that cannot run prints `SKIP` with the reason and the remediation command
 — never a false `PASS`. Exit code is non-zero only for real failures.
+`make preflight` chains `manifest-check`, `audit`, `selftest`, `verify`, and
+`resources` into one command.
+
+## Machine-readable output (`--json` schemas)
+
+Tooling and agents should prefer `--json` over parsing terminal tables.
+Scripts that run slow checks (`verify.sh --json`, `doctor.sh --json`) write
+human progress to `stderr` and pure JSON to `stdout`, so `... --json | jq .`
+works without noise.
+
+### `scripts/verify.sh --json` (schema v1)
+
+```json
+{
+  "schema_version": 1,
+  "measured_at": "2026-12-27T20:00:00Z",
+  "ok": true,
+  "build_dir": "/tmp/arena-build",
+  "log": "/tmp/arena-build/verify.log",
+  "summary": {
+    "total": 18,
+    "passed": 18,
+    "failed": 0,
+    "skipped": 0
+  },
+  "failed": [],
+  "checks": [
+    {
+      "name": "c",
+      "status": "pass",
+      "detail": "gcc + libc + libm",
+      "duration_ms": 68
+    }
+  ]
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `schema_version` | `int` | currently `1`; incremented only on breaking field changes |
+| `measured_at` | `string` | UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`) |
+| `ok` | `bool` | `true` iff `summary.failed == 0` (exit code is `0` when `true`, `1` when `false`) |
+| `build_dir` / `log` | `string` | paths used during this invocation |
+| `summary` | `object` | integer counts `total`, `passed`, `failed`, `skipped` (`total == len(checks)`) |
+| `failed` | `string[]` | check names whose status is `"fail"` (`[]` when `ok` is `true`) |
+| `checks[]` | `object[]` | ordered results: `name`, `status` (`"pass" \| "fail" \| "skip"`), `detail` (single line), `duration_ms` (`int`) |
+
+### Other `--json` entry points
+
+- `scripts/doctor.sh --json` → `{"prefix": "...", "capabilities": {...}}` (`ok` / `partial` / `no`).
+- `scripts/resources.sh --json` → CPU, memory, disk, `/dev/shm`, GPU, virtualization, privileges/ulimits.
+- `scripts/audit-deps.sh --json` → `vendor_total`, `selected`, `installable[]`, `blocked[]`, `missing_names[]`, `version_drift{}`, `install_order[]`.
+- `scripts/browser.sh check ... --json` → `{"command": "check", "ok": bool, "errors": [...], "out": "...", "bytes": int, "ms": int}`.
+

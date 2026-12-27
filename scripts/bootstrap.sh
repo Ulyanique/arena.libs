@@ -96,7 +96,16 @@ if [ "$SKIP_RUST" = "0" ]; then
        || ls "$VENDOR_TOOLCHAIN_DIR"/rust-std-*.tar.xz >/dev/null 2>&1; then
         "$REPO_ROOT/scripts/install-rust.sh" || warn "Rust install had problems"
     else
-        warn "no Rust payload: skipping (Windows fetcher: fetch_deps.py rust --source pypi)"
+        # A lean bundle leaves the wheels out on purpose: pypi.org is reachable
+        # from the VM, so 282 MB of wheels need not travel.
+        info "no Rust payload in vendor/ - trying PyPI (pypi.org is reachable here)"
+        if "$REPO_ROOT/scripts/install-rust.sh" --source pypi --download; then
+            ok "Rust installed from PyPI"
+        else
+            warn "Rust not installed; retry with:"
+            warn "  scripts/install-rust.sh --source pypi --download"
+            warn "  (or carry vendor/toolchains/rust-pypi/ in the bundle)"
+        fi
     fi
 fi
 

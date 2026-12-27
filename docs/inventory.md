@@ -72,8 +72,8 @@ From `scripts/verify.sh` (18 checks, all green at the time of writing) and
 | Run Go | **yes** | `install-runtimes.sh --pypi go`; `GOPROXY=direct` clones modules from GitHub |
 | Run Java/Kotlin | **partial** | `jdk4py` from PyPI = JRE 25 only (no `javac`); full JDK needs a bundle |
 | Run .NET / PHP / Ruby | **no** | all need a carried-in toolchain (`fetch_deps.py stacks`) |
-| Debug with gdb | **no** | `gdb`/`lldb`/`valgrind`/`strace` are not vendored; `addr2line`, `readelf`, `objdump` are |
-| GTK3 / WebKitGTK development | **no** | the `-dev` chain is ~40 packages, 21 of the vendored ones are still uninstallable — see §4 |
+| Debug with gdb | **no** | `gdb`/`lldb`/`valgrind`/`strace` are not vendored yet (`fetch-all.ps1` now fetches `debug` by default); `addr2line`, `readelf`, `objdump` are |
+| GTK3 / WebKitGTK development | **no** | the `-dev` chain is ~40 packages, 21 of the vendored ones are still uninstallable — see §3 |
 
 `SKIP` in `verify.sh` is not a failure: it means the toolchain is absent and the
 check reported why.
@@ -101,7 +101,7 @@ vendor/toolchains/           5 archives, 171 MB
   cmake-3.31.12-linux-x86_64.tar.gz
   pdfium-linux-x64.tgz                     (152.0.7947.0)
   rustc-1.97.0-x86_64-unknown-linux-gnu.tar.xz   (compiler only - no std/cargo)
-  xvfb-static-glx-llvmpipe-linux-x86_64.tar.gz   (88 MB, self-contained, GLX)
+  xvfb-static-glx-llvmpipe-linux-x86_64.tar.gz   (34 MB, self-contained, GLX)
   xvfb-static-no-glx-linux-x86_64.tar.gz         (4 MB, self-contained, no GLX)
 vendor/crates/               .crate archives for offline cargo builds
 ```
@@ -162,7 +162,7 @@ Then `python3 tools/vendor-audit.py` should report `0 not installable`.
 | Zig, ninja, meson, pytest, ruff, shellcheck, clang-format, libclang | PyPI wheels via `scripts/install-pytools.sh` | PyPI is reachable |
 | Go | **PyPI `go-bin`** (1.27.5), modules via `GOPROXY=direct` | goproxy blocked, but git is not |
 | JDK (full), .NET, PHP | nothing yet | CDNs blocked; `fetch_deps.py stacks` + bundle |
-| gdb / strace / valgrind | `fetch_deps.py debs --profile debug` | not vendored yet |
+| gdb / strace / valgrind | `fetch_deps.py debs --profile debug` | included in `fetch-all.ps1` defaults (not in committed `vendor/` yet) |
 
 The rule that emerges: **PyPI, npm and plain `git clone` are the open doors.**
 Everything in this repo uses one of them, or is vendored, or is carried in from

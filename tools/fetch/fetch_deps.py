@@ -519,6 +519,7 @@ class BaseImage:
 SPEC_PATH = REPO_ROOT / "tools" / "fetch" / "spec.json"
 
 DEFAULT_SPEC = {
+    "default_profiles": ["cpp-base", "display", "gl", "pdf", "debug"],
     "profiles": {
         "cpp-base": [
             "libx11-dev", "libxext-dev", "libxrender-dev", "libxi-dev",
@@ -603,28 +604,41 @@ def build_index(args) -> DebIndex:
     return index
 
 
+def expand_profiles(spec: dict, requested: list[str]) -> list[str]:
+    profiles = spec.get("profiles", {})
+    defaults = list(spec.get("default_profiles", DEFAULT_SPEC["default_profiles"]))
+    roots: list[str] = []
+
+    expanded: list[str] = []
+    for name in requested:
+        if name == "default":
+            expanded.extend(defaults)
+        elif name == "full":
+            expanded.extend(k for k in profiles if k != "full")
+        else:
+            expanded.append(name)
+
+    for profile in expanded:
+        if profile not in profiles:
+            known = ", ".join(["default", *profiles])
+            die(f"unknown profile '{profile}' (known: {known})")
+        for pkg in profiles[profile]:
+            if pkg not in roots:
+                roots.append(pkg)
+    return roots
+
+
 def cmd_debs(args) -> int:
     spec = load_spec()
     index = build_index(args)
 
-    profiles = spec.get("profiles", {})
-    roots: list[str] = []
-    for profile in args.profile:
-        if profile == "full":
-            # union of every profile, de-duplicated, order preserved
-            for name in profiles:
-                if name != "full":
-                    for pkg in profiles[name]:
-                        if pkg not in roots:
-                            roots.append(pkg)
-            continue
-        if profile not in profiles:
-            die(f"unknown profile '{profile}' (known: {', '.join(profiles)})")
-        roots += profiles[profile]
-    roots += args.add
+    roots = expand_profiles(spec, args.profile)
+    for pkg in args.add:
+        if pkg not in roots:
+            roots.append(pkg)
 
     if not roots:
-        die("nothing to fetch: pass --profile and/or --add <package>")
+        die("nothing to fetch: pass --profile and/or --add <package> (try --profile default)")
 
     base = BaseImage.load(Path(args.base_image_file)) if not args.no_base_image else BaseImage()
     Color.info(f"resolving closure for {len(roots)} requested packages "
@@ -1076,6 +1090,135 @@ def cmd_url(args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------
+# bundle transport: split into parts, reassemble on the other side
+# ---------------------------------------------------------------------------
+GITHUB_FILE_LIMIT = 100 * 1024 * 1024       # nothing bigger can be committed
+
+
+def split_archive(path: Path, part_bytes: int) -> tuple[list[dict], Path]:
+    """Cut `path` into <= part_bytes files next to it; return (parts, manifest)."""
+    entries: list[dict] = []
+    sha = hashlib.sha256()
+    with path.open("rb") as fh:
+        index = 0
+        while True:
+            chunk = fh.read(part_bytes)
+            if not chunk:
+                break
+            sha.update(chunk)
+            part = path.with_name(f"{path.name}.part-{index:03d}")
+            part.write_bytes(chunk)
+            entries.append({"name": part.name, "size": len(chunk),
+                            "sha256": hashlib.sha256(chunk).hexdigest()})
+            index += 1
+    manifest = {
+        "archive": path.name,
+        "size": path.stat().st_size,
+        "sha256": sha.hexdigest(),
+        "part_bytes": part_bytes,
+        "parts": entries,
+    }
+    manifest_path = path.with_name(path.name + ".parts.json")
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return entries, manifest_path
+
+
+def load_parts_manifest(path: Path) -> tuple[Path, dict]:
+    """Accept the *.parts.json itself, its directory, or the archive name."""
+    if path.is_dir():
+        found = sorted(path.glob("*.parts.json"))
+        if not found:
+            raise RuntimeError(f"no *.parts.json inside {path}")
+        path = found[0]
+    elif not path.exists():
+        guess = Path(str(path) + ".parts.json")
+        if guess.exists():
+            path = guess
+        else:
+            raise RuntimeError(f"manifest not found: {path}")
+    return path, json.loads(path.read_text(encoding="utf-8"))
+
+
+def join_parts(manifest_path: Path, out: Path, verify: bool = True) -> Path:
+    path, data = load_parts_manifest(manifest_path)
+    parts = data.get("parts") or []
+    if not parts:
+        raise RuntimeError(f"{path} lists no parts")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sha = hashlib.sha256()
+    written = 0
+    with out.open("wb") as dst:
+        for entry in parts:
+            part = path.parent / entry["name"]
+            if not part.exists():
+                raise RuntimeError(f"missing part: {part}")
+            payload = part.read_bytes()
+            if verify and hashlib.sha256(payload).hexdigest() != entry["sha256"]:
+                raise RuntimeError(f"checksum mismatch in {part.name}")
+            dst.write(payload)
+            sha.update(payload)
+            written += len(payload)
+    if verify:
+        if written != data.get("size"):
+            raise RuntimeError(f"size mismatch: {written} != {data.get('size')}")
+        if sha.hexdigest() != data.get("sha256"):
+            raise RuntimeError("reassembled archive does not match the recorded sha256")
+    return out
+
+
+def cmd_split(args) -> int:
+    path = Path(args.archive)
+    if not path.exists():
+        Color.err(f"no such archive: {path}")
+        return 1
+    part_bytes = int(args.size * 1024 * 1024)
+    total = path.stat().st_size
+    Color.head("Splitting bundle")
+    print(f"  archive  : {path}  {human(total)}")
+    if total <= part_bytes and not args.force:
+        Color.ok(f"fits in one {args.size:g} MiB part - nothing to split")
+        return 0
+    entries, manifest_path = split_archive(path, part_bytes)
+    Color.ok(f"{len(entries)} parts of <= {args.size:g} MiB  ({manifest_path.name})")
+    for entry in entries:
+        print(f"    {entry['name']:<58} {human(entry['size'])}")
+    print()
+    print("  Commit the parts, not the archive (dist/ is gitignored -> -f):")
+    print(f"    git add -f {path.name}.part-* {manifest_path.name}")
+    print()
+    print("  On the VM:")
+    print(f"    python3 tools/fetch/fetch_deps.py join {manifest_path.name} --out /tmp/bundle.zip")
+    print("    unzip /tmp/bundle.zip -d ~/arena.libs")
+    print(f"    # or: cat {path.name}.part-* > /tmp/bundle.zip")
+    return 0
+
+
+def cmd_join(args) -> int:
+    manifest = Path(args.manifest)
+    try:
+        path, data = load_parts_manifest(manifest)
+    except RuntimeError as exc:
+        Color.err(str(exc))
+        return 1
+    out = Path(args.out) if args.out else path.with_name(data["archive"])
+    Color.head("Reassembling bundle")
+    print(f"  parts    : {len(data.get('parts', []))} next to {path.name}")
+    print(f"  archive  : {data.get('archive')}  {human(data.get('size', 0))}")
+    try:
+        join_parts(path, out, verify=args.verify)
+    except RuntimeError as exc:
+        Color.err(str(exc))
+        return 1
+    Color.ok(f"{out}  {human(out.stat().st_size)}")
+    print(f"  sha256 : {sha256_file(out)}")
+    print()
+    print("  Next:")
+    print(f"    unzip {out.name} -d ~/arena.libs")
+    print("    cd ~/arena.libs && sudo scripts/bootstrap.sh && scripts/verify.sh")
+    return 0
+
+
 def cmd_bundle(args) -> int:
     out_dir = Path(args.out) if args.out else REPO_ROOT / "dist"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1107,7 +1250,34 @@ def cmd_bundle(args) -> int:
         if path.is_file():
             files.append(path)
 
+    dropped: list[tuple[str, int]] = []
+    if getattr(args, "lean", False):
+        kept: list[Path] = []
+        for path in files:
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            lean_skip = (
+                rel.startswith("vendor/toolchains/rust-pypi/")          # PyPI on the VM
+                or (rel.startswith("vendor/toolchains/rustc-")
+                    and rel.endswith(".tar.xz"))                        # sealed, no libstd
+            )
+            if lean_skip:
+                dropped.append((rel, path.stat().st_size))
+            else:
+                kept.append(path)
+        files = kept
+
     Color.info(f"{len(files)} files, this takes a moment")
+    if dropped:
+        dropped_bytes = sum(size for _, size in dropped)
+        Color.ok(f"lean: leaving out {human(dropped_bytes)} the VM can fetch itself")
+        shown = dropped[:5]
+        for rel, size in shown:
+            print(f"    {rel:<62} {human(size)}")
+        rest = len(dropped) - len(shown)
+        if rest > 0:
+            print(f"    ... and {rest} more file(s)")
+        print("    Rust is then installed by bootstrap.sh from PyPI "
+              "(install-rust.sh --source pypi --download)")
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for path in files:
             arc = path.relative_to(REPO_ROOT).as_posix()
@@ -1122,6 +1292,12 @@ def cmd_bundle(args) -> int:
             info.external_attr = (0o100000 | mode) << 16
             with open(path, "rb") as src, zf.open(info, "w") as dst:
                 shutil.copyfileobj(src, dst)
+        lean_note = ""
+        if dropped:
+            lean_note = ("This is a lean bundle: the Rust wheels and the sealed rustc\n"
+                         "tarball were left out on purpose. bootstrap.sh downloads the\n"
+                         "wheels from PyPI (pypi.org is reachable from the VM); keep\n"
+                         "them in the archive only for an offline target.")
         zf.writestr("BUNDLE-INFO.txt", textwrap.dedent(f"""\
             arena.libs bundle
             created : {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
@@ -1135,6 +1311,7 @@ def cmd_bundle(args) -> int:
 
             Move it with the arena.ai file panel or scp - NOT as a GitHub release
             asset: the VM cannot reach release-assets.githubusercontent.com.
+            {lean_note}
             """))
 
     digest = sha256_file(target)
@@ -1142,6 +1319,33 @@ def cmd_bundle(args) -> int:
     Color.ok(f"{target}  {human(target.stat().st_size)}")
     print(f"  sha256 : {digest}")
     print()
+
+    split_mb = float(getattr(args, "split", 0) or 0)
+    parts: list[dict] = []
+    manifest_path = None
+    if split_mb > 0 and target.stat().st_size > int(split_mb * 1024 * 1024):
+        parts, manifest_path = split_archive(target, int(split_mb * 1024 * 1024))
+        Color.ok(f"split into {len(parts)} parts of <= {split_mb:g} MiB "
+                 f"({manifest_path.name})")
+        for entry in parts:
+            print(f"    {entry['name']:<58} {human(entry['size'])}")
+        print()
+        print("  Transport by git works now: every part is under GitHub's 100 MB")
+        print("  per-file limit. Commit the parts and the .parts.json:")
+        print(f"    git add -f {target.name}.part-* {manifest_path.name}   # dist/ is gitignored")
+        print("  then on the VM:")
+        print("    git clone <repo> /tmp/transfer && cd /tmp/transfer")
+        print(f"    python3 tools/fetch/fetch_deps.py join {manifest_path.name} --out /tmp/bundle.zip")
+        print(f"    # parts only? cat {target.name}.part-* > /tmp/bundle.zip")
+        print()
+        print(f"  The whole archive is still here ({target.name}) for a direct upload.")
+        print()
+    elif target.stat().st_size > GITHUB_FILE_LIMIT:
+        Color.warn(f"this archive is {human(target.stat().st_size)} - larger than GitHub's "
+                   f"100 MB per-file limit")
+        Color.info("re-run with --split 95 to get committable parts "
+                   "(or use the file panel / scp)")
+        print()
     print("  Carry it to the VM - any of these works:")
     print("    * upload it in the arena.ai chat/file panel (it lands in the workspace)")
     print("    * scp/sftp it from this machine")
@@ -1151,8 +1355,12 @@ def cmd_bundle(args) -> int:
     print("  upload itself succeeds.")
     print()
     print("  On the VM:")
-    print(f"    unzip {target.name} -d ~/arena.libs")
-    print(f"    # no unzip? python3 -m zipfile -e {target.name} ~/arena.libs")
+    if parts and manifest_path is not None:
+        print(f"    python3 tools/fetch/fetch_deps.py join {manifest_path.name} --out /tmp/bundle.zip")
+        print("    unzip /tmp/bundle.zip -d ~/arena.libs")
+    else:
+        print(f"    unzip {target.name} -d ~/arena.libs")
+        print(f"    # no unzip? python3 -m zipfile -e {target.name} ~/arena.libs")
     print("    cd ~/arena.libs")
     print("    sudo ./scripts/bootstrap.sh")
     print("    ./scripts/verify.sh")
@@ -1365,6 +1573,35 @@ def cmd_selftest(args) -> int:
           any("/contrib/" in u for u in seen_urls) and any("/main/" in u for u in seen_urls))
     check("load_mirror parses the downloaded index", "zzz" in mirror_index.by_name)
 
+    # split/join round trip: this is how a >100 MB bundle reaches the VM by git.
+    import tempfile as _tempfile
+    with _tempfile.TemporaryDirectory() as tmp:
+        blob = bytes((i * 37) % 251 for i in range(5000))
+        whole = Path(tmp) / "example.zip"
+        whole.write_bytes(blob)
+        entries, manifest_path = split_archive(whole, 1024)
+        check("split produces ceil(size/part) parts", len(entries) == 5)
+        check("split writes a per-part sha256",
+              all(len(e["sha256"]) == 64 for e in entries))
+        rebuilt = Path(tmp) / "rebuilt.zip"
+        join_parts(manifest_path, rebuilt)
+        check("join restores the original bytes", rebuilt.read_bytes() == blob)
+        try:
+            bad = Path(tmp) / entries[0]["name"]
+            bad.write_bytes(b"x" * 1024)
+            join_parts(manifest_path, Path(tmp) / "bad.zip")
+            check("join rejects a corrupted part", False)
+        except RuntimeError:
+            check("join rejects a corrupted part", True)
+
+    spec_loaded = load_spec()
+    defaults = spec_loaded.get("default_profiles", [])
+    check("default_profiles includes debug", "debug" in defaults and "cpp-base" in defaults)
+    default_roots = expand_profiles(spec_loaded, ["default"])
+    check("default profile expands cleanly without duplicates",
+          "gdb" in default_roots and "libx11-dev" in default_roots
+          and len(default_roots) == len(set(default_roots)))
+
     failed = [name for name, ok in checks if not ok]
     print()
     if failed:
@@ -1383,6 +1620,8 @@ def cmd_profiles(args) -> int:
         preview = ", ".join(packages[:4])
         more = f" (+{len(packages) - 4} more)" if len(packages) > 4 else ""
         print(f"  {name:<10} {preview}{more}")
+    defaults = spec.get("default_profiles", DEFAULT_SPEC["default_profiles"])
+    print(f"  {'default':<10} {', '.join(defaults)} (fetch-all.ps1 default)")
     print("  full       union of all of the above")
     rust = spec.get("rust", {})
     print(f"\n  rust       {rust.get('version')} components: "
@@ -1409,6 +1648,8 @@ def main(argv: list[str] | None = None) -> int:
               py -3 tools\\fetch\\fetch_deps.py rust --version 1.97.0
               py -3 tools\\fetch\\fetch_deps.py crates --lock C:\\work\\app\\Cargo.lock
               py -3 tools\\fetch\\fetch_deps.py bundle
+              py -3 tools\\fetch\\fetch_deps.py bundle --split 95
+              py -3 tools\\fetch\\fetch_deps.py join dist\\*.parts.json --out C:\\tmp\\bundle.zip
             """),
     )
     sub = parser.add_subparsers(dest="command", required=False)
@@ -1460,7 +1701,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("stacks", help="download language runtimes the VM cannot reach")
     p.add_argument("--name", action="append", default=[],
-                   help="runtime from spec.json: go, jdk, dotnet, php, debug, devtools")
+                   help="runtime from spec.json: go, jdk, dotnet, php, devtools")
     p.add_argument("--all", action="store_true")
     p.add_argument("--list", action="store_true")
     p.set_defaults(func=cmd_stacks)
@@ -1472,9 +1713,30 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--kind", default="manual", help="provenance label")
     p.set_defaults(func=cmd_url)
 
-    p = sub.add_parser("bundle", help="zip vendor/ for upload to the VM")
+    p = sub.add_parser("bundle", help="zip vendor/ for transport to the VM")
     p.add_argument("--out", default="")
+    p.add_argument("--split", type=float, default=0.0, metavar="MIB",
+                   help="also split into parts of at most MIB (GitHub rejects "
+                        "files over 100 MB, so 95 is a safe value)")
+    p.add_argument("--lean", action="store_true",
+                   help="leave out the Rust wheels and the sealed rustc tarball - "
+                        "the VM installs Rust from PyPI (saves ~360 MB)")
     p.set_defaults(func=cmd_bundle)
+
+    p = sub.add_parser("split", help="cut an existing bundle into committable parts")
+    p.add_argument("archive", help="the .zip produced by `bundle`")
+    p.add_argument("--size", type=float, default=95.0, metavar="MIB",
+                   help="max size of one part (default 95, under GitHub's 100 MB)")
+    p.add_argument("--force", action="store_true",
+                   help="split even when the archive already fits in one part")
+    p.set_defaults(func=cmd_split)
+
+    p = sub.add_parser("join", help="reassemble a bundle split with --split")
+    p.add_argument("manifest", help="*.parts.json, its directory, or the archive name")
+    p.add_argument("--out", default="", help="where to write the archive")
+    p.add_argument("--no-verify", dest="verify", action="store_false", default=True,
+                   help="skip per-part and whole-archive checksum checks")
+    p.set_defaults(func=cmd_join)
 
     p = sub.add_parser("verify", help="re-check checksums of fetched artifacts")
     p.add_argument("--lock", default="")
