@@ -204,6 +204,7 @@ All of these were exercised on the VM.
 | C locale | export a UTF-8 locale | `export LANG=C.UTF-8 LC_ALL=C.UTF-8` |
 | GPU-less ML | CPU wheels | `pip install numpy scipy scikit-learn onnxruntime`; `llama.cpp` builds fine with `-march=native` (AVX-512 present) |
 | no display | Xvfb + llvmpipe (already provisioned) | `scripts/display.sh start`, `scripts/run-in-display.sh` |
+| lean bundle arrived, but the VM turned out to have no egress | the bundle omits the Rust wheels (282 MB) because PyPI is normally reachable | fetch again without `--lean` (`-Full` in the .ps1), or scp the wheels into `vendor/toolchains/rust-pypi/` |
 | no browser | headless Chromium from npm (already provisioned) | `scripts/browser.sh screenshot <url>` |
 
 ## 4. "Can I run X here?"

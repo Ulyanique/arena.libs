@@ -45,6 +45,7 @@ and build `dist\arena-libs-bundle-<stamp>.zip`. Progress is printed as
 | `-SkipDebs` / `-SkipRust` / `-SkipBundle` / `-SkipVerify` | turn steps off |
 | `-OutDir D:\drop` | put the bundle somewhere else |
 | `-SplitMb 95` | also cut the bundle into parts under 100 MB (default; `0` = one archive) |
+| `-Full` | carry the Rust wheels (~282 MB) too; the default is a **lean** bundle, since the VM downloads Rust from PyPI itself |
 | `-PythonExe "C:\...\python.exe"` | use a specific interpreter when auto-detection fails |
 | `-CheckPython` | print how Python was located (or why not), download nothing |
 
@@ -125,6 +126,24 @@ with the arena.ai file panel, `scp`, or a repository the VM can `git clone` —
 **not as a GitHub release asset**: `release-assets.githubusercontent.com` is
 blocked on the VM, so `gh release download` fails there even if the upload
 succeeded.
+
+### Lean bundles: do not carry what the VM can download
+
+`pypi.org` and `registry.npmjs.org` are reachable from the VM, so the Rust
+wheels (282 MB) never need to travel — and the sealed `rustc-1.97.0-*.tar.xz`
+(77 MB) is useless anyway because it contains no `libstd`. `bundle --lean`
+leaves both out and `bootstrap.sh` installs Rust with
+`install-rust.sh --source pypi --download` when no payload is present:
+
+```powershell
+py -3 tools\fetch\fetch_deps.py bundle --lean --split 95
+# lean: leaving out 359.7 MiB the VM can fetch itself
+```
+
+Measured: 571 MB → **~211 MB** (a VM-side run without wheels: 236 MB → 159 MB).
+`fetch-all.ps1` does this by default; `-Full` puts the wheels back for an offline
+target. On the VM the fallback downloads 283 MB from PyPI in about 20 seconds and
+installs a working `rustc`/`cargo`, after which `scripts/verify.sh` is 18/18 again.
 
 ### Git as the transport: the 100 MB per-file limit
 

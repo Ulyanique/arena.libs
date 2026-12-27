@@ -83,14 +83,24 @@ case "$SOURCE" in
     pypi)
         if ! ls "$PY_WHEELS"/arena_rust_toolchain*.whl >/dev/null 2>&1; then
             [ "$DOWNLOAD" = "1" ] || die "no wheels in $PY_WHEELS (use --download to fetch them)"
-            have pip3 || die "pip3 is required to download the wheels"
             info "downloading arena-rust-toolchain wheels from PyPI"
             mkdir -p "$PY_WHEELS"
-            spec="arena-rust-toolchain[all]"
-            [ -n "$VERSION" ] && spec="arena-rust-toolchain[all]==$VERSION"
-            pip3 download --no-input -q -d "$PY_WHEELS" "$spec" \
-                || die "pip download failed (see docs/offline-recipes.md)"
-            ok "wheels in $PY_WHEELS"
+            # The repo's own fetcher first: stdlib only, no pip, and it records
+            # checksums in manifest/sources.json. pip3 is the fallback for a
+            # custom --wheels directory (the fetcher always writes to vendor/).
+            fetch_args=(rust --source pypi)
+            [ -n "$VERSION" ] && fetch_args+=(--version "$VERSION")
+            if [ "$PY_WHEELS" = "$VENDOR_TOOLCHAIN_DIR/rust-pypi" ] \
+               && python3 "$REPO_ROOT/tools/fetch/fetch_deps.py" "${fetch_args[@]}"; then
+                ok "wheels in $PY_WHEELS"
+            else
+                have pip3 || die "cannot download the wheels: fetcher failed and no pip3"
+                spec="arena-rust-toolchain[all]"
+                [ -n "$VERSION" ] && spec="arena-rust-toolchain[all]==$VERSION"
+                pip3 download --no-input -q -d "$PY_WHEELS" "$spec" \
+                    || die "pip download failed (see docs/offline-recipes.md)"
+                ok "wheels in $PY_WHEELS"
+            fi
         fi
 
         info "installing from $(find "$PY_WHEELS" -name '*.whl' | wc -l) wheel(s)"

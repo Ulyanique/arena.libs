@@ -251,13 +251,14 @@ powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
 # -Everything   -> все профили .deb + Go, JDK, .NET, PHP, jq/rg/fzf/gh
 # -WithStacks   -> только эти рантаймы
 # -DryRun       -> показать план, ничего не качать
+# -Full         -> тащить колёса Rust (282 МБ), а не качать их на VM
 ```
 
 Скрипт проверяет хост, скачивает основные профили `.deb` и тулчейн Rust,
 сверяет контрольные суммы и оставляет `dist\arena-libs-bundle-<stamp>.zip`
-для переноса — по умолчанию **нарезанный на части по 95 МБ** (`-SplitMb 95`),
-потому что GitHub не принимает файлы больше 100 МБ, а реальный бандл — это
-500–600 МБ:
+для переноса — по умолчанию **«тощий»** (колёса Rust не везём: VM скачает их
+с PyPI, 571 МБ → ~211 МБ) и **нарезанный на части по 95 МБ** (`-SplitMb 95`),
+потому что GitHub не принимает файлы больше 100 МБ:
 
 ```powershell
 # части: ...zip.part-000 / part-001 / … + ...zip.parts.json
@@ -267,7 +268,9 @@ python3 tools/fetch/fetch_deps.py join arena-libs-bundle-*.zip.parts.json --out 
 unzip /tmp/bundle.zip -d ~/arena.libs
 ```
 
-Ручные шаги, которые он выполняет, — ниже.
+Ручные шаги, которые он выполняет, — ниже. После докачки проверьте дубли:
+`scripts/prune-debs.sh` (или `make vendor-prune`) убирает старые версии `.deb`,
+если один пакет попал в двух версиях.
 
 ### 5.2 С Windows (вручную, по шагам)
 

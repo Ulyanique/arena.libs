@@ -42,7 +42,11 @@ Nothing in `scripts/` may touch the network. The one script that does,
 | Provisioning | `scripts/bootstrap.sh` → `install-debs.sh`, `install-toolchains.sh`, `install-xvfb-static.sh`, `install-rust.sh` | turn a fresh VM into a build machine |
 | Environment | `scripts/env.sh`, `/etc/profile.d/arena-libs.sh` | make toolchains visible in non-login shells |
 | Runtime | `scripts/display.sh`, `run-in-display.sh`, `screenshot.sh`, `xvfb-gl-stub.sh` | virtual display lifecycle, three selectable servers (`--xvfb`) |
-| Truth | `scripts/doctor.sh`, `verify.sh` | what works, proven by building and rendering |
+| Online side | `scripts/provision-online.sh` → `install-pytools.sh`, `install-rust.sh`, `install-node-tools.sh`, `install-browser.sh`, `install-runtimes.sh` | everything the VM can fetch itself (PyPI + npm): Python tools, Rust, bun/deno/tsc/esbuild, headless Chromium, Go/JRE/uv |
+| Browser | `scripts/browser.sh`, `tools/browser/cli.mjs` | screenshot / pdf / text / `check` with text, selector and console-error assertions |
+| Truth | `scripts/doctor.sh`, `verify.sh`, `resources.sh` | what works (build + render), and what the machine physically has (CPU/RAM/disk/GPU/KVM) |
+| Vendor hygiene | `tools/vendor-audit.py`, `tools/prune_debs.py`, `scripts/audit-deps.sh`, `scripts/prune-debs.sh` | closure checks, install order, and removal of superseded `.deb` versions |
+| Transport | `tools/fetch/fetch_deps.py bundle|split|join` | zip the tree, cut it under GitHub's 100 MB per-file limit, reassemble with checksums |
 
 ## Provisioning flow
 

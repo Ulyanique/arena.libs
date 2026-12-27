@@ -59,6 +59,11 @@
 .PARAMETER CheckPython
     Only report how Python was located (or why it was not), then exit.
 
+.PARAMETER Full
+    Include the Rust wheel payload (~282 MB) in the bundle. By default the
+    bundle is "lean": pypi.org is reachable from the VM, so bootstrap.sh
+    downloads Rust there instead of carrying it over.
+
 .PARAMETER SplitMb
     Also cut the bundle into parts of at most this many MiB (default 95), so
     every file stays under GitHub's 100 MB per-file limit and can be committed.
@@ -95,6 +100,7 @@ param(
     [string]$OutDir,
     [string]$PythonExe,
     [switch]$CheckPython,
+    [switch]$Full,
     [int]$SplitMb = 95
 )
 
@@ -436,6 +442,11 @@ try {
     if ($WithStacks -or $Everything) {
         Write-Host "  stacks  : Go, JDK, .NET, PHP, jq/rg/fzf/gh/yq"
     }
+    if (-not $SkipBundle) {
+        $bundleKind = 'lean (Rust comes from PyPI on the VM)'
+        if ($Full) { $bundleKind = 'full (Rust wheels included)' }
+        Write-Host ("  bundle  : " + $bundleKind)
+    }
     Write-Host ("  output  : " + $distDir)
 
     # ---------------------------------------------------------------- preflight --
@@ -493,6 +504,7 @@ try {
         Write-Step 'Bundle for the VM'
         $bundleArgs = @('bundle')
         if ($OutDir) { $bundleArgs += @('--out', $OutDir) }
+        if (-not $Full) { $bundleArgs += '--lean' }
         if ($SplitMb -gt 0) { $bundleArgs += @('--split', [string]$SplitMb) }
         Invoke-Fetch -Arguments $bundleArgs -Label 'bundle' 
         $bundlePath = Get-ChildItem -Path $distDir -Filter 'arena-libs-bundle-*.zip' -ErrorAction SilentlyContinue |

@@ -12,7 +12,7 @@ S     := scripts
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap online debs toolchains rust xvfb-static crates fetch-help \
         pytools pytools-all browser node-tools runtimes stack-help gl-stub doctor \
-        verify audit manifest manifest-check resources display display-stop \
+        verify audit manifest manifest-check resources vendor-prune display display-stop \
         display-status display-gl screenshot web-shot clean
 
 help: ## show this help
@@ -81,6 +81,9 @@ verify: ## build and run all smoke tests
 
 resources: ## what this VM actually has: cpu, RAM, disk, GPU, KVM, ulimits
 	@$(S)/resources.sh
+
+vendor-prune: ## drop superseded .deb versions (dry run; VENDOR_PRUNE_APPLY=1 to delete)
+	@if [ -n "$${VENDOR_PRUNE_APPLY:-}" ]; then $(S)/prune-debs.sh --apply; else $(S)/prune-debs.sh; fi
 
 audit: ## check the vendored package set for missing dependencies
 	@$(S)/audit-deps.sh

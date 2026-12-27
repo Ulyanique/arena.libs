@@ -1236,7 +1236,34 @@ def cmd_bundle(args) -> int:
         if path.is_file():
             files.append(path)
 
+    dropped: list[tuple[str, int]] = []
+    if getattr(args, "lean", False):
+        kept: list[Path] = []
+        for path in files:
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            lean_skip = (
+                rel.startswith("vendor/toolchains/rust-pypi/")          # PyPI on the VM
+                or (rel.startswith("vendor/toolchains/rustc-")
+                    and rel.endswith(".tar.xz"))                        # sealed, no libstd
+            )
+            if lean_skip:
+                dropped.append((rel, path.stat().st_size))
+            else:
+                kept.append(path)
+        files = kept
+
     Color.info(f"{len(files)} files, this takes a moment")
+    if dropped:
+        dropped_bytes = sum(size for _, size in dropped)
+        Color.ok(f"lean: leaving out {human(dropped_bytes)} the VM can fetch itself")
+        shown = dropped[:5]
+        for rel, size in shown:
+            print(f"    {rel:<62} {human(size)}")
+        rest = len(dropped) - len(shown)
+        if rest > 0:
+            print(f"    ... and {rest} more file(s)")
+        print("    Rust is then installed by bootstrap.sh from PyPI "
+              "(install-rust.sh --source pypi --download)")
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for path in files:
             arc = path.relative_to(REPO_ROOT).as_posix()
@@ -1251,6 +1278,12 @@ def cmd_bundle(args) -> int:
             info.external_attr = (0o100000 | mode) << 16
             with open(path, "rb") as src, zf.open(info, "w") as dst:
                 shutil.copyfileobj(src, dst)
+        lean_note = ""
+        if dropped:
+            lean_note = ("This is a lean bundle: the Rust wheels and the sealed rustc\n"
+                         "tarball were left out on purpose. bootstrap.sh downloads the\n"
+                         "wheels from PyPI (pypi.org is reachable from the VM); keep\n"
+                         "them in the archive only for an offline target.")
         zf.writestr("BUNDLE-INFO.txt", textwrap.dedent(f"""\
             arena.libs bundle
             created : {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
@@ -1264,6 +1297,7 @@ def cmd_bundle(args) -> int:
 
             Move it with the arena.ai file panel or scp - NOT as a GitHub release
             asset: the VM cannot reach release-assets.githubusercontent.com.
+            {lean_note}
             """))
 
     digest = sha256_file(target)
@@ -1660,6 +1694,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--split", type=float, default=0.0, metavar="MIB",
                    help="also split into parts of at most MIB (GitHub rejects "
                         "files over 100 MB, so 95 is a safe value)")
+    p.add_argument("--lean", action="store_true",
+                   help="leave out the Rust wheels and the sealed rustc tarball - "
+                        "the VM installs Rust from PyPI (saves ~360 MB)")
     p.set_defaults(func=cmd_bundle)
 
     p = sub.add_parser("split", help="cut an existing bundle into committable parts")

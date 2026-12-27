@@ -327,12 +327,13 @@ powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
 # -Everything   -> every .deb profile + Go, JDK, .NET, PHP, jq/rg/fzf/gh
 # -WithStacks   -> just those runtimes
 # -DryRun       -> show the plan, download nothing
+# -Full         -> carry the Rust wheels (282 MB) instead of fetching them on the VM
 ```
 
 It checks the host, downloads the essential `.deb` profiles and the Rust
 toolchain, verifies every checksum and leaves `dist\arena-libs-bundle-<stamp>.zip`
-to carry over — split into `-SplitMb 95` parts by default, because GitHub
-refuses files over 100 MB and a real bundle is 500–600 MB:
+to carry over — **lean by default** (the VM downloads Rust from PyPI, so 282 MB of wheels stay home) and split into `-SplitMb 95` parts, because GitHub
+refuses files over 100 MB and a "full" bundle is 500–600 MB:
 
 ```powershell
 # parts: ...zip.part-000 / part-001 / … + ...zip.parts.json
@@ -358,6 +359,8 @@ py -3 tools\fetch\fetch_deps.py bundle                    # -> dist/*.zip + .sha
 ```
 
 Then unzip the bundle on the VM, `sudo scripts/bootstrap.sh`, `scripts/verify.sh`.
+If a fetch added a second version of a package, `scripts/prune-debs.sh` (or
+`make vendor-prune`) drops the older `.deb` before you bundle.
 Full guide: [tools/fetch/README.md](tools/fetch/README.md). Versions live in
 [tools/fetch/spec.json](tools/fetch/spec.json) — change the pin, re-run, done.
 
