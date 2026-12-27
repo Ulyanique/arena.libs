@@ -13,7 +13,7 @@ a separate subject: they are measured in [limits.md](limits.md), because no
 ```bash
 scripts/resources.sh                   # cpu, RAM, disk, GPU, KVM, ulimits
 scripts/doctor.sh                      # the whole matrix, live
-scripts/verify.sh                      # 18 build/run/render checks, PASS/FAIL/SKIP
+scripts/verify.sh                      # 19 build/run/render/debug checks, PASS/FAIL/SKIP
 python3 tools/fetch/fetch_deps.py doctor   # reachability, from the fetcher's view
 python3 tools/vendor-audit.py          # is the vendored .deb set complete?
 ```
@@ -46,7 +46,7 @@ this repository must be carried in from a machine that is not restricted.** The
 
 ## 2. Capabilities: what you can actually do right now
 
-From `scripts/verify.sh` (18 checks, all green at the time of writing) and
+From `scripts/verify.sh` (19 checks, all green at the time of writing) and
 `scripts/doctor.sh`.
 
 | Capability | Status | Version / evidence |
@@ -68,12 +68,12 @@ From `scripts/verify.sh` (18 checks, all green at the time of writing) and
 | Screenshots | **yes** | ImageMagick `import`/`convert` |
 | OpenGL rendering | **yes** | Mesa 22.3.6 llvmpipe, GL 4.5 compatibility, GLX on both servers |
 | PDF rendering | **yes** | PDFium 152.0.7947.0 |
-| Non-Latin UI text | **partial** | `xfonts-base` is not vendored; use TTF/`libfreetype` capable toolkits |
+| Non-Latin UI text | **yes** | `xfonts-base`, `xfonts-utils`, `fonts-urw-base35`, `fonts-dejavu-core` + `libfreetype` all vendored |
 | Run Go | **yes** | `install-runtimes.sh --pypi go`; `GOPROXY=direct` clones modules from GitHub |
 | Run Java/Kotlin | **partial** | `jdk4py` from PyPI = JRE 25 only (no `javac`); full JDK needs a bundle |
 | Run .NET / PHP / Ruby | **no** | all need a carried-in toolchain (`fetch_deps.py stacks`) |
-| Debug with gdb | **no** | `gdb`/`lldb`/`valgrind`/`strace` are not vendored yet (`fetch-all.ps1` now fetches `debug` by default); `addr2line`, `readelf`, `objdump` are |
-| GTK3 / WebKitGTK development | **no** | the `-dev` chain is ~40 packages, 21 of the vendored ones are still uninstallable — see §3 |
+| Debug with gdb | **yes** | `gdb` 13.1 (+ `libc6-dbg`), `strace`, `ltrace`, `valgrind`, `file` vendored; `scripts/debug-core.sh` extracts backtraces without a PTY |
+| GTK3 / WebKitGTK development | **partial** | 208/221 vendored `.deb`s install cleanly; 13 blocked (7 GTK3/WebKitGTK `-dev` + 6 drifted `-dev`/mesa pins) — see §3 |
 
 `SKIP` in `verify.sh` is not a failure: it means the toolchain is absent and the
 check reported why.
@@ -96,11 +96,12 @@ fetcher. Per-stack recipes: [stack.md](stack.md).
 ## 3. The vendored set, exactly
 
 ```
-vendor/deb/bookworm/amd64/   103 .deb files, 66 MB
-vendor/toolchains/           5 archives, 171 MB
+vendor/deb/bookworm/amd64/   221 .deb files, 134 MB
+vendor/toolchains/           9 files (incl. 4 rust-pypi wheels), 454 MB
   cmake-3.31.12-linux-x86_64.tar.gz
   pdfium-linux-x64.tgz                     (152.0.7947.0)
-  rustc-1.97.0-x86_64-unknown-linux-gnu.tar.xz   (compiler only - no std/cargo)
+  rustc-1.97.0-x86_64-unknown-linux-gnu.tar.xz   (legacy compiler only - no std/cargo)
+  rust-pypi/arena_rust_toolchain*.whl      (4 wheels, 283 MB — offline Rust + wasm32)
   xvfb-static-glx-llvmpipe-linux-x86_64.tar.gz   (34 MB, self-contained, GLX)
   xvfb-static-no-glx-linux-x86_64.tar.gz         (4 MB, self-contained, no GLX)
 vendor/crates/               .crate archives for offline cargo builds
@@ -110,27 +111,22 @@ Audit of that `.deb` set (`python3 tools/vendor-audit.py`):
 
 | | count |
 |---|---|
-| vendored packages | 103 |
-| installable as-is | **82** |
-| not installable (unmet dependency) | **21** |
-| package names still missing from the VM | 57 |
-| version drift vs. installed libs | 4 (`liblzma5`, `libssl3`, `libzstd1`, `zlib1g`) |
+| vendored packages | 221 |
+| installable as-is | **208** |
+| not installable (unmet dependency) | **13** |
+| package names still missing from the VM | 38 |
+| version drift vs. installed libs | 7 (`libglapi-mesa`, `liblzma5`, `librsvg2-2`, `libssl3`, `libxi6`, `libzstd1`, `zlib1g`) |
 
-The 21 that cannot install yet, with the first missing dependency:
+The 13 that cannot install cleanly in `--strict` mode yet:
 
 | package | blocked by |
 |---------|-----------|
-| `libgtk-3-dev`, `libglib2.0-dev`, `librsvg2-dev`, `libsoup-3.0-dev` | the atk/cairo/pango/gdk-pixbuf/epoxy/ffi/mount/pcre2 chain |
+| `libgtk-3-dev`, `libglib2.0-dev`, `librsvg2-dev`, `libsoup-3.0-dev` | the atk/cairo/pango/gdk-pixbuf/epoxy/ffi/mount/pcre2 `-dev` & runtime chain |
 | `libwebkit2gtk-4.1-dev`, `libjavascriptcoregtk-4.1-dev`, `libayatana-appindicator3-dev` | `gir1.2-*` typelibs and WebKit runtime libs |
-| `libdrm2` | `libdrm-common` |
-| `libegl1` | `libegl-mesa0` |
-| `libsensors5` | `libsensors-config` |
-| `libxt6`, `libxaw7` | `libice6`, `libsm6`, `libxpm4` |
-| `libxcb1-dev`, `x11proto-dev`, `xfonts-base`, `xserver-common`, `libxdo-dev` | `libpthread-stubs0-dev`, `xorg-sgml-doctools`, `xfonts-utils`, `x11-common`, `libxdo3` |
-| `libssl-dev`, `zlib1g-dev`, `libzstd-dev`, `liblzma-dev` | exact-version pins that drifted from the installed runtime libs |
+| `libegl-mesa0`, `liblzma-dev`, `libssl-dev`, `libxi-dev`, `libzstd-dev`, `zlib1g-dev` | exact-version pins that drifted from the installed runtime libs |
 
-Those are **not** architectural problems: they are 57 missing files. Fetch them
-in one command on a machine with Debian access:
+Those 7 GTK3/WebKitGTK gaps are 38 missing files. Fetch them in one command
+on a machine with Debian access:
 
 ```powershell
 py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui --dry-run
@@ -154,15 +150,15 @@ Then `python3 tools/vendor-audit.py` should report `0 not installable`.
 | Compilers, Node, Python, Perl, ImageMagick | base image | already there |
 | CMake 3.31.12 | Kitware release tarball, vendored | `deb.debian.org` blocked |
 | PDFium 152 | Chrome-for-Testing era binary, vendored | not packaged in Debian at all |
-| Xvfb + X11 libs | 103 vendored `.deb`s, `dpkg -i --force-depends` | mirror blocked |
+| Xvfb + X11 libs | 221 vendored `.deb`s, `dpkg -i` (graceful on the 13 GTK3/drifted tail) | mirror blocked |
 | OpenGL (llvmpipe) | `libgl1`, `libglx-mesa0`, `libglapi-mesa`, `libgl1-mesa-dri`, `libdrm2`, `llvm15` from the vendor set | mirror blocked |
 | Dependency-free X server | `xvfb-static-*` archives (single static binary) | survives a VM with *no* packages installed at all |
-| Rust 1.97.0 | PyPI `arena-rust-toolchain` wheels (283 MB) | `static.rust-lang.org` + `rustup` blocked |
+| Rust 1.97.0 | `vendor/toolchains/rust-pypi/` wheels (283 MB, also on PyPI) | `static.rust-lang.org` + `rustup` blocked |
 | Crates | `Ulyanique/arena.crates` mirror (814 crates) or an uploaded `Cargo.lock` set | `static.crates.io` blocked |
 | Zig, ninja, meson, pytest, ruff, shellcheck, clang-format, libclang | PyPI wheels via `scripts/install-pytools.sh` | PyPI is reachable |
 | Go | **PyPI `go-bin`** (1.27.5), modules via `GOPROXY=direct` | goproxy blocked, but git is not |
 | JDK (full), .NET, PHP | nothing yet | CDNs blocked; `fetch_deps.py stacks` + bundle |
-| gdb / strace / valgrind | `fetch_deps.py debs --profile debug` | included in `fetch-all.ps1` defaults (not in committed `vendor/` yet) |
+| gdb / strace / ltrace / valgrind | vendored `.deb`s (`fetch_deps.py debs --profile debug`) | mirror blocked |
 
 The rule that emerges: **PyPI, npm and plain `git clone` are the open doors.**
 Everything in this repo uses one of them, or is vendored, or is carried in from
@@ -190,7 +186,7 @@ a machine that is not restricted.
 The numbers here are generated, not written by hand:
 
 ```bash
-make audit        # 103 / 82 / 21 and the missing-name list
+make audit        # 221 / 208 / 13 and the missing-name list
 make manifest     # manifest/INVENTORY.md + SHA256SUMS
 make verify       # the capability table in §2
 make doctor       # network + capability verdict, live

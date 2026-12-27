@@ -66,23 +66,28 @@ ok "$(($(wc -l < "$MANIFEST_DIR/packages.tsv") - 1)) packages -> manifest/packag
 # --- toolchain inventory ----------------------------------------------------
 {
     printf 'file\tkind\tversion\tsize_bytes\tsha256\tdescription\n'
-    for art in "$VENDOR_TOOLCHAIN_DIR"/*; do
-        [ -e "$art" ] || continue
-        base="$(basename "$art")"
-        case "$base" in
-            cmake-*)  kind="cmake";  ver="$(echo "$base" | sed -E 's/^cmake-([0-9.]+)-.*/\1/')"
+    while IFS= read -r art; do
+        rel="${art#"$VENDOR_TOOLCHAIN_DIR/"}"
+        case "$rel" in
+            cmake-*)  kind="cmake";  ver="$(echo "$rel" | sed -E 's/^cmake-([0-9.]+)-.*/\1/')"
                       desc="Official CMake binary distribution (cmake, ctest, cpack)" ;;
-            rustc-*)  kind="rustc";  ver="$(echo "$base" | sed -E 's/^rustc-([0-9.]+)-.*/\1/')"
+            rustc-*)  kind="rustc";  ver="$(echo "$rel" | sed -E 's/^rustc-([0-9.]+)-.*/\1/')"
                       desc="Rust compiler component only: no cargo, no libstd" ;;
             pdfium-*) kind="pdfium"
                       ver="$(tar xzOf "$art" VERSION 2>/dev/null \
                             | awk -F= '{printf "%s%s", (NR==1?"":"."), $2}')"
                       desc="Chromium PDFium shared library + headers + CMake config" ;;
+            rust-pypi/arena_rust_toolchain*)
+                      kind="rust-wheel"
+                      ver="$(echo "$rel" | sed -E 's/.*-([0-9]+\.[0-9]+\.[0-9]+)-.*/\1/')"
+                      desc="Rust toolchain + cargo + libstd + clippy + rustfmt + wasm32 (PyPI wheel)" ;;
+            xvfb-static-*) kind="xvfb"; ver="-"
+                      desc="Self-contained static Xvfb binary" ;;
             *)        kind="other";  ver="-"; desc="" ;;
         esac
-        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$base" "$kind" "$ver" \
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$rel" "$kind" "$ver" \
             "$(stat -c%s "$art")" "$(sha256sum "$art" | cut -d' ' -f1)" "$desc"
-    done
+    done < <(find "$VENDOR_TOOLCHAIN_DIR" -type f ! -name '.gitkeep' ! -name '*.md' | sort)
 } > "$MANIFEST_DIR/toolchains.tsv"
 ok "$(($(wc -l < "$MANIFEST_DIR/toolchains.tsv") - 1)) artifacts -> manifest/toolchains.tsv"
 

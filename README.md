@@ -7,18 +7,18 @@ software on a machine that cannot reach the Debian mirrors.
 ```console
 $ sudo ./scripts/bootstrap.sh      # install everything that is vendored
 $ ./scripts/doctor.sh              # what can this VM do right now?
-$ ./scripts/verify.sh              # build + run every smoke test (18 checks)
+$ ./scripts/verify.sh              # build + run every smoke test (19 checks)
 ```
 
-One command for everything the VM itself can reach (PyPI + npm):
+One command for everything extra the VM can reach (PyPI + npm):
 
 ```console
 $ sudo scripts/provision-online.sh   # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
-$ scripts/verify.sh                  # 18 checks: build, run, render, screenshot
-$ scripts/resources.sh               # 2 vCPU / 3.9 GB / 10.6 GB free / no GPU
+$ scripts/verify.sh                  # 19 checks: build, run, render, debug, screenshot
+$ scripts/resources.sh               # 2 vCPU / 3.9 GB / 9.2+ GB free / no GPU
 ```
 
-Blocked dependency (GTK3, JDK, .NET, PHP, gdb, static CLIs)? Fetch it on Windows, carry it over:
+Blocked dependency (GTK3, JDK, .NET, PHP, static CLIs)? Fetch it on Windows, carry it over:
 
 ```powershell
 py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui   # C++ GUI dev chain
@@ -64,7 +64,7 @@ normal user with `sudo`.
 | Bun / Deno / TS | **bun 1.5.0**, **deno 2.9.10**, tsc 7.1, esbuild 0.28, @swc/core, sharp | from the npm registry; `scripts/install-node-tools.sh --profile full` |
 | Headless browser | **Chromium 158** (`@sparticuz/chromium`) + puppeteer-core 26 | screenshots, PDF, DOM text, WebGL (SwiftShader), console-error gates → [docs/stack.md](docs/stack.md#36-browser-based-visual-checks) |
 | Zig / Java | via PyPI wheels: `ziglang` 0.17 (also `zig cc`), `jdk4py` 25 (JRE only, no `javac`) | `scripts/install-pytools.sh --profile zig` / `install-runtimes.sh --pypi all` |
-| Virtual display | `Xvfb` 21.1.7, `xauth`, `xvfb-run` **and** two dependency-free static `Xvfb` builds | `display.sh --xvfb auto|system|static-glx|static-noglx` |
+| Virtual display | `Xvfb` 21.1.7, `xauth`, `xdotool`, `scrot`, `x11vnc`, `xvfb-run` **and** two dependency-free static `Xvfb` builds | `display.sh --xvfb auto|system|static-glx|static-noglx` |
 | OpenGL | Mesa 22.3.6 **llvmpipe**, GL 4.5 compatibility, GLX | software rendering only; verified with `examples/gl/gl_info.c` |
 | X11 development | `libX11`, `libxcb`, `libXext`, `libXrender`, `libXaw`, `libXt`, `libxkbcommon` headers + libs | enough for hand-written Xlib/Xaw applications |
 | Imaging | `libpng`, `libjpeg`, `libtiff`, `libwebp`, `liblcms2`, `zlib`, `liblzma`, `libzstd`, `libdeflate` — runtime **and** `-dev` | as vendored `.deb`s |
@@ -72,15 +72,16 @@ normal user with `sudo`.
 | Screenshots | ImageMagick `import`/`convert` (base image) | `scripts/screenshot.sh` wraps it |
 | Crates | `.crate` archives in `vendor/crates/`, verified against `Cargo.lock` | `scripts/install-crates.sh <project>` then `cargo build --locked --offline` |
 | Fetching | `tools/fetch/fetch_deps.py` — stdlib-only, runs on Windows | deb closure resolver, Rust toolchain, crates, GitHub releases, bundle + checksums |
-| Debugging | `addr2line`, `readelf`, `objdump`, `ldd` | `gdb`, `lldb`, `valgrind`, `strace` are **not** vendored — see [docs/troubleshooting.md](docs/troubleshooting.md) |
+| Debugging | **`gdb` 13.1** (+ `libc6-dbg`), **`strace`**, **`ltrace`**, **`valgrind`**, `file`, `addr2line`, `readelf`, `objdump`, `ldd` | vendored; `scripts/debug-core.sh` extracts backtraces without a PTY |
 
 Verified end-to-end by `scripts/verify.sh` on a fresh VM:
 
 ```
 PASS c    PASS cpp     PASS cmake  PASS python  PASS node    PASS x11
 PASS pdfium PASS rust  PASS cargo  PASS crates  PASS gl      PASS go
-PASS bun  PASS deno    PASS nodetools PASS browser PASS zig   PASS display
-18 passed, 0 failed, 0 skipped
+PASS bun  PASS deno    PASS nodetools PASS browser PASS zig   PASS debug
+PASS display
+19 passed, 0 failed, 0 skipped
 ```
 
 Native GUI on Xvfb (X11 + OpenGL 4.5 llvmpipe) and a web page rendered by the
@@ -95,9 +96,9 @@ headless browser — both produced inside the VM:
 ```
 arena.libs/
 ├── vendor/
-│   ├── deb/bookworm/amd64/      103 .deb files (66 MB) - the offline apt replacement
+│   ├── deb/bookworm/amd64/      221 .deb files (134 MB) - the offline apt replacement
 │   ├── toolchains/              cmake, pdfium, static Xvfb x2, rustc 1.97.0
-│   │   └── rust-pypi/           optionally: the 4 arena-rust-toolchain wheels (283 MB)
+│   │   └── rust-pypi/           the 4 arena-rust-toolchain wheels (283 MB, offline Rust)
 │   ├── crates/                  .crate archives for offline cargo builds
 │   └── stacks/                  carried-in runtimes (Go, JDK, .NET, PHP, jq/rg/fzf/gh)
 ├── manifest/
@@ -124,6 +125,7 @@ arena.libs/
 │   ├── run-in-display.sh        run a command in a throw-away display
 │   ├── screenshot.sh            capture the display to PNG
 │   ├── doctor.sh                capability report
+│   ├── debug-core.sh            non-interactive gdb core/backtrace helper (no PTY)
 │   ├── verify.sh                build+run smoke tests (CI-usable)
 │   ├── audit-deps.sh            are the vendored deps closed?
 │   ├── xvfb-gl-stub.sh          emergency libGL.so.1 shim (now rarely needed)
@@ -167,7 +169,7 @@ Flags worth knowing:
 
 | Flag | Effect |
 |------|--------|
-| `--strict` | never force a dependency; skips the 21 packages with unmet deps (mostly GTK3/WebKitGTK -dev) |
+| `--strict` | never force a dependency; skips the 13 packages with unmet deps (7 GTK3/WebKitGTK `-dev` + 6 drifted `-dev`/mesa pins) |
 | `--skip-debs`, `--skip-toolchains` | partial runs |
 | `--check` | verify only: checksums + capability report, changes nothing |
 | `--verify-checksums` | validate every vendored file against `manifest/SHA256SUMS` |
@@ -268,12 +270,17 @@ make preflight                           # manifest-check + audit + selftest + v
 `scripts/verify.sh` is the regression suite for this repository: run it after
 any change to `vendor/`, `scripts/` or the base image.
 
-Debugging has no `gdb`, `lldb`, `valgrind` or `strace` in the committed image —
-`fetch-all.ps1` includes the `debug` profile (`gdb`, `libc6-dbg`, `strace`,
-`ltrace`, `valgrind`, `file`) by default for Windows bundles; until carried over,
-see [docs/troubleshooting.md](docs/troubleshooting.md) for what to do instead
-(`addr2line`, `catchsegv`-free core dumps via `ulimit -c`, `LD_DEBUG`, sanitizers
-built into gcc).
+Debugging works out of the box with vendored `gdb` 13.1 (+ `libc6-dbg`),
+`strace`, `ltrace`, `valgrind`, and `file`. Because sandboxed shells have
+`ulimit -Hc = 0` and no PTY, use `scripts/debug-core.sh` for non-interactive
+backtraces and core extraction:
+
+```bash
+./scripts/debug-core.sh --core-out /tmp/app.core ./my-app
+./scripts/debug-core.sh ./my-app /tmp/app.core
+```
+
+See [docs/troubleshooting.md](docs/troubleshooting.md) for sanitizers and `addr2line`.
 
 ### 4.5 Extra tools from PyPI
 
@@ -304,8 +311,8 @@ stays strictly offline.
 
 The auditor resolves every `Depends`/`Pre-Depends` clause against what this VM
 already has plus what `vendor/` provides, and separates *truly missing* packages
-from *version drift*. Current state on a pristine VM: **103 vendored packages,
-82 installable, 21 blocked, 57 names still missing, 4 version drifts** — the
+from *version drift*. Current state on a pristine VM: **221 vendored packages,
+208 installable, 13 blocked, 38 names still missing, 7 version drifts** — the
 honest state of this repository, itemised in
 [docs/inventory.md](docs/inventory.md#3-the-vendored-set-exactly) and
 [manifest/missing-packages.txt](manifest/missing-packages.txt).
@@ -416,11 +423,10 @@ See [docs/inventory.md](docs/inventory.md) for the measured state,
   that — but swap, ulimits and parallelism do help. Measured numbers, the
   "can I run X here?" table and the mitigations: [docs/limits.md](docs/limits.md).
 
-- **GUI toolkits**: the GTK3/WebKitGTK `-dev` chain is not complete — 21 of the
-  103 vendored packages cannot install yet, 57 names are missing. One
-  `fetch_deps.py debs --profile cpp-gui` run fixes it.
-- **Debuggers**: no `gdb`/`lldb`/`valgrind`/`strace`. `addr2line`, `readelf`,
-  `objdump`, `llvm-tools` and coredumps work.
+- **GUI toolkits**: the GTK3/WebKitGTK `-dev` chain is not complete — 13 of the
+  221 vendored packages cannot install in `--strict` mode (7 GTK3/WebKitGTK
+  `-dev` + 6 drifted `-dev`/mesa pins), 38 names are missing. One
+  `fetch_deps.py debs --profile cpp-gui` run closes the GUI chain.
 - **Languages**: Go, Bun, Deno, Zig all work from PyPI/npm; still missing are a
   full JDK (`jdk4py` is a JRE), .NET, Ruby, Lua, Haskell and PHP — all need
   `fetch_deps.py stacks` + a bundle.

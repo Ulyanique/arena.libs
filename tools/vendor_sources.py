@@ -43,6 +43,7 @@ TOOLCHAIN_URLS = {
     "xvfb-static-glx-": "built by Ulyanique/arena.libs (see docs/virtual-display.md)",
     "xvfb-static-no-glx-": "built by Ulyanique/arena.libs (see docs/virtual-display.md)",
     "rustc-": "https://static.rust-lang.org/dist/rustc-{version}-x86_64-unknown-linux-gnu.tar.xz",
+    "arena_rust_toolchain": "https://pypi.org/project/arena-rust-toolchain/{version}/",
 }
 
 
@@ -137,7 +138,8 @@ def main(argv=None) -> int:
 
     added, missing = [], []
     for directory, builder in ((DEB_DIR, deb_entry), (CRATE_DIR, crate_entry),
-                               (TOOLCHAIN_DIR, toolchain_entry)):
+                               (TOOLCHAIN_DIR, toolchain_entry),
+                               (TOOLCHAIN_DIR / "rust-pypi", toolchain_entry)):
         if not directory.is_dir():
             continue
         for path in sorted(directory.iterdir()):

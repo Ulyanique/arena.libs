@@ -181,4 +181,4 @@ make verify                      # PASS rust, PASS cargo, PASS crates
 
 `scripts/verify.sh` compiles `examples/rust/hello.rs`, runs it, then builds
 `examples/rust-offline` with `--locked --offline` against the vendored crates —
-all part of the 18-check suite that gates this repository.
+all part of the 19-check suite that gates this repository.

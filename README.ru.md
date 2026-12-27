@@ -7,18 +7,18 @@
 ```console
 $ sudo ./scripts/bootstrap.sh      # поставить всё, что есть в vendor/
 $ ./scripts/doctor.sh              # что эта VM умеет прямо сейчас
-$ ./scripts/verify.sh              # собрать и запустить все smoke-тесты (18 проверок)
+$ ./scripts/verify.sh              # собрать и запустить все smoke-тесты (19 проверок)
 ```
 
-Одна команда для всего, что VM может скачать сама (PyPI + npm):
+Одна команда для всего, что VM может скачать дополнительно (PyPI + npm):
 
 ```console
 $ sudo scripts/provision-online.sh   # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
-$ scripts/verify.sh                  # 18 проверок: сборка, запуск, рендер, скриншот
-$ scripts/resources.sh               # 2 vCPU / 3.9 ГБ / 10.6 ГБ свободно / без GPU
+$ scripts/verify.sh                  # 19 проверок: сборка, запуск, рендер, отладка, скриншот
+$ scripts/resources.sh               # 2 vCPU / 3.9 ГБ / 9.2+ ГБ свободно / без GPU
 ```
 
-Закрытая зависимость (GTK3, JDK, .NET, PHP, gdb, статические утилиты)? Скачайте её на Windows и принесите на VM:
+Закрытая зависимость (GTK3, JDK, .NET, PHP, статические утилиты)? Скачайте её на Windows и принесите на VM:
 
 ```powershell
 py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui   # цепочка -dev для C++ GUI
@@ -68,7 +68,7 @@ VM arena.ai — это Debian 12 с урезанным базовым образ
 | Bun / Deno / TS | **bun 1.5.0**, **deno 2.9.10**, tsc 7.1, esbuild 0.28, @swc/core, sharp | из npm: `install-node-tools.sh --profile full` |
 | Браузер | **Chromium 158** (`@sparticuz/chromium`) + puppeteer-core 26 | скриншоты, PDF, текст DOM, WebGL (SwiftShader), проверка ошибок консоли → [docs/stack.md](docs/stack.md#36-browser-based-visual-checks) |
 | Zig / Java | через wheel-пакеты PyPI: `ziglang` 0.17 (в т.ч. `zig cc`), `jdk4py` 25 (только JRE) | `scripts/install-pytools.sh --profile zig|java` |
-| Виртуальный дисплей | `Xvfb` 21.1.7, `xauth`, `xvfb-run` **и** два статических `Xvfb` без зависимостей | `display.sh --xvfb auto|system|static-glx|static-noglx` |
+| Виртуальный дисплей | `Xvfb` 21.1.7, `xauth`, `xdotool`, `scrot`, `x11vnc`, `xvfb-run` **и** два статических `Xvfb` без зависимостей | `display.sh --xvfb auto|system|static-glx|static-noglx` |
 | OpenGL | Mesa 22.3.6 **llvmpipe**, GL 4.5 (compatibility), GLX | только программный рендеринг; проверено `examples/gl/gl_info.c` |
 | X11 для разработки | `libX11`, `libxcb`, `libXext`, `libXrender`, `libXaw`, `libXt`, `libxkbcommon` — заголовки и библиотеки | хватает для приложений на чистом Xlib/Xaw |
 | Изображения | `libpng`, `libjpeg`, `libtiff`, `libwebp`, `liblcms2`, `zlib`, `liblzma`, `libzstd`, `libdeflate` + `-dev` | в виде `.deb` |
@@ -76,15 +76,16 @@ VM arena.ai — это Debian 12 с урезанным базовым образ
 | Скриншоты | ImageMagick `import`/`convert` (из образа) | обёрнуто в `scripts/screenshot.sh` |
 | Крейты | архивы `.crate` в `vendor/crates/`, сверяются с `Cargo.lock` | `scripts/install-crates.sh <проект>`, затем `cargo build --locked --offline` |
 | Загрузка | `tools/fetch/fetch_deps.py` — только стандартная библиотека, работает на Windows | резолвер `.deb`, тулчейн Rust, крейты, релизы GitHub, сборка бандла |
-| Отладка | `addr2line`, `readelf`, `objdump`, `ldd`, ASan/UBSan/TSan из gcc | `gdb`, `lldb`, `valgrind`, `strace` **не вендорены** |
+| Отладка | **`gdb` 13.1** (+ `libc6-dbg`), **`strace`**, **`ltrace`**, **`valgrind`**, `file`, `addr2line`, `readelf`, `objdump`, `ldd` | вендорено; `scripts/debug-core.sh` снимает backtrace без PTY |
 
 Проверяется командой `scripts/verify.sh` на чистой VM:
 
 ```
 PASS c    PASS cpp     PASS cmake  PASS python  PASS node    PASS x11
 PASS pdfium PASS rust  PASS cargo  PASS crates  PASS gl      PASS go
-PASS bun  PASS deno    PASS nodetools PASS browser PASS zig   PASS display
-18 passed, 0 failed, 0 skipped
+PASS bun  PASS deno    PASS nodetools PASS browser PASS zig   PASS debug
+PASS display
+19 passed, 0 failed, 0 skipped
 ```
 
 Нативный GUI на Xvfb (X11 + OpenGL 4.5 llvmpipe) и веб-страница, отрендеренная
@@ -99,9 +100,9 @@ headless-браузером — оба скриншота сделаны вну�
 ```
 arena.libs/
 ├── vendor/
-│   ├── deb/bookworm/amd64/      103 .deb (66 МБ) — замена apt
+│   ├── deb/bookworm/amd64/      221 .deb (134 МБ) — замена apt
 │   ├── toolchains/              cmake, pdfium, 2 статических Xvfb, rustc 1.97.0
-│   │   └── rust-pypi/           опционально: 4 колеса arena-rust-toolchain (283 МБ)
+│   │   └── rust-pypi/           4 колеса arena-rust-toolchain (283 МБ, офлайн Rust)
 │   ├── crates/                  архивы .crate для офлайн-сборки cargo
 │   └── stacks/                  принесённые рантаймы (Go, JDK, .NET, PHP, jq/rg/fzf/gh)
 ├── manifest/                    SHA256SUMS, packages.tsv, toolchains.tsv,
@@ -112,7 +113,7 @@ arena.libs/
 │                                install-browser, install-node-tools, install-runtimes,
 │                                provision-online, browser,
 │                                install-pytools (PyPI), display, run-in-display,
-│                                screenshot, doctor, verify, audit-deps,
+│                                screenshot, doctor, debug-core, verify, audit-deps,
 │                                xvfb-gl-stub, gen-manifest, env, fetch-vendor
 ├── tools/                       vendor-audit.py, rust_toolchain.py, crates_vendor.py,
 │                                arena_crates.py, zstd_decompress.py,
@@ -377,15 +378,14 @@ scripts/resources.sh --bench    # + замер CPU и диска
 Замеры — в [docs/inventory.md](docs/inventory.md), приоритеты — в
 [docs/roadmap.md](docs/roadmap.md). Кратко:
 
-1. **GUI-тулкиты**: цепочка `-dev` для GTK3/WebKitGTK неполная — из 103
-   вендорных пакетов 82 ставятся, 21 нет, 57 имён отсутствуют. Лечится одним
-   прогоном `fetch_deps.py debs --profile cpp-gui`;
-2. **отладчик**: нет `gdb`/`lldb`/`valgrind`/`strace`; есть `addr2line`,
-   `readelf`, `objdump`, LLVM-инструменты, санитайзеры, core dumps;
-3. **языки**: Go, Bun, Deno, Zig работают из PyPI/npm; пока нет полного JDK
+1. **GUI-тулкиты**: цепочка `-dev` для GTK3/WebKitGTK неполная — из 221
+   вендорного пакета 208 ставятся, 13 нет (7 GTK3/WebKitGTK `-dev` + 6
+   разошедшихся версий), 38 имён отсутствуют. Лечится одним прогоном
+   `fetch_deps.py debs --profile cpp-gui`;
+2. **языки**: Go, Bun, Deno, Zig работают из PyPI/npm; пока нет полного JDK
    (`jdk4py` — только JRE), .NET, Ruby, Lua, Haskell и PHP — всё это требует
    `fetch_deps.py stacks` + бандл;
-4. **Rust**: нет `rustdoc` (значит нет `cargo doc`), нет бинарника
+3. **Rust**: нет `rustdoc` (значит нет `cargo doc`), нет бинарника
    `rust-analyzer`, кросс-таргеты только `x86_64-unknown-linux-gnu` и
    `wasm32-unknown-unknown`.
 

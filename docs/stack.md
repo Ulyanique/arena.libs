@@ -25,7 +25,7 @@ Legend: ✅ works today on a fresh VM · 🟡 partial · 🔴 needs a carried-in
 | **Ninja / Meson** | ninja 1.13, meson 1.13 | PyPI | ✅ | `install-pytools.sh` |
 | **OpenGL (C/C++)** | Mesa 22.3.6 llvmpipe | vendored `.deb` | ✅ | GL 4.5 compat, GLX, software only |
 | **X11 / Xlib / Xaw** | libX11 1.8, libxcb 1.15 … | vendored `.deb` | ✅ | `pkg-config --cflags x11` |
-| **GTK3 / WebKitGTK** | — | vendored (incomplete) | 🟡 | 21 of 103 packages still blocked → `fetch_deps.py debs --profile cpp-gui` |
+| **GTK3 / WebKitGTK** | — | vendored (incomplete) | 🟡 | 7 GTK3/WebKitGTK `-dev` pkgs blocked (38 missing names) → `fetch_deps.py debs --profile cpp-gui` |
 | **Qt5/6, wxWidgets, FLTK** | — | bring it | 🔴 | `debs --add qtbase5-dev` etc. |
 | **Rust** | rustc 1.97 + cargo + clippy + rustfmt | PyPI wheels | ✅ | `scripts/install-rust.sh --source pypi` |
 | **Rust crates** | `.crate` archives | arena.crates / bundle | ✅ | `install-crates.sh` → `cargo build --locked --offline` |
@@ -51,7 +51,7 @@ Legend: ✅ works today on a fresh VM · 🟡 partial · 🔴 needs a carried-in
 | **Ruby** | — | bring it | 🔴 | build from source or carry a binary |
 | **Zig** | zig 0.17.1 (`zig cc` too) | PyPI | ✅ | `install-pytools.sh --profile zig` |
 | **Go/Rust CLI tools** | jq, rg, fzf, gh, yq | bring it | 🔴 | `stacks --name devtools` |
-| **Debugger** | gdb, strace, valgrind, ltrace | bring it (`.deb`, default in `fetch-all.ps1`) | 🔴 | `fetch-all.ps1` includes `debug` (~25 MB); `addr2line`/`readelf`/`llvm-tools` work now |
+| **Debugger** | gdb 13.1 (+ `libc6-dbg`), strace, ltrace, valgrind, file | vendored `.deb` | ✅ | `scripts/debug-core.sh` for non-interactive core/backtrace; `addr2line`/`readelf` work too |
 | **PDF** | PDFium 152 | vendored | ✅ | render/inspect without Poppler |
 | **Screenshots (X11)** | ImageMagick `import` | base | ✅ | `scripts/screenshot.sh` |
 | **Cross-compiling** | zig cc, `rustc --target wasm32` | PyPI | 🟡 | arm/musl targets need extra std libs |
@@ -77,7 +77,7 @@ sudo scripts/install-pytools.sh --profile all            # ninja, meson, pytest,
 sudo scripts/install-crates.sh /path/to/project --from-arena   # offline cargo deps
 
 scripts/doctor.sh        # what can this VM do now?
-scripts/verify.sh        # 18 checks: build + run + render + screenshot
+scripts/verify.sh        # 19 checks: build + run + render + debug + screenshot
 ```
 
 That covers C, C++, CMake, Rust, Go, Python, Node/TypeScript, Bun, Deno, Zig,
@@ -227,12 +227,12 @@ are the only open doors.
 
 ## 5. Known limits
 
-1. **No GUI toolkit yet** — the display works (2D + OpenGL), GTK3/WebKit `-dev`
-   is 57 packages short. One `fetch_deps.py debs --profile cpp-gui` closes it.
-2. **No debugger in the repo yet** — `fetch-all.ps1` now fetches `debug` (`gdb`,
-   `strace`, `valgrind`, `ltrace`, +~25 MB) by default, just carry the bundle over;
-   until then: sanitizers, core dumps, `addr2line`, `llvm-symbolizer` (ships with
-   the Rust toolchain).
+1. **No GTK3/WebKitGTK `-dev` closure yet** — the display works (2D + OpenGL +
+   `x11vnc`/`xdotool`/`scrot`), GTK3/WebKit `-dev` is 38 packages short. One
+   `fetch_deps.py debs --profile cpp-gui` closes it.
+2. **Interactive `gdb` needs a PTY** — `gdb`, `strace`, `ltrace`, `valgrind`,
+   and `file` are vendored and work, and `ulimit -Hc` is `0` in sandboxed
+   shells; use `scripts/debug-core.sh [--core-out ...]` (runs `gdb -batch`).
 3. **Rust**: no `rustdoc`/`cargo doc`, no `rust-analyzer` binary, no cross targets
    beyond wasm32.
 4. **Java**: JRE only on the VM; `javac` needs the JDK bundle.

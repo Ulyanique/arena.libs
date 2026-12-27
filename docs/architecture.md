@@ -15,7 +15,7 @@
                                           │
         ┌─────────────────────────────────┴────────────────────────────────────────────────────┐
         │ arena.libs                                                                           │
-        │   vendor/deb/**        → replaces `apt-get install` (103 packages, dependency-ordered)│
+        │   vendor/deb/**        → replaces `apt-get install` (221 packages, dependency-ordered)│
         │   vendor/toolchains/** → replaces `apt-get install cmake` / rustup / Xvfb / pdfium    │
         │   vendor/crates/**     → replaces crates.io for `cargo build --offline`               │
         │   manifest/**          → proves what you have (sha256, inventory, provenance, gaps)   │
@@ -91,8 +91,8 @@ and get a user-local install (dpkg aside).
 ## Why a python dependency resolver instead of `apt`
 
 `apt-get -f install` needs an index and a mirror. `dpkg -i *.deb` gives no
-pre-flight information at all: it will happily unpack 103 packages, fail to
-configure 21 of them, and leave you reading `/var/log/dpkg.log` to find out why
+pre-flight information at all: it will happily unpack 221 packages, fail to
+configure 13 of them, and leave you reading `/var/log/dpkg.log` to find out why
 builds fail later. `tools/vendor-audit.py` answers the same questions locally in
 300 ms, understands `Provides`, version operators, architecture qualifiers and
 alternatives (`a | b`), and prints the fix instead of an error code.
@@ -100,7 +100,7 @@ alternatives (`a | b`), and prints the fix instead of an error code.
 ## Verify flow
 
 ```
-verify.sh (18 checks, --only / --json / --keep / --list)
+verify.sh (19 checks, --only / --json / --keep / --list)
  ├─ c          → examples/c/hello.c                 → compile + run
  ├─ cpp        → examples/cpp/hello.cpp             → compile + run
  ├─ cmake      → examples/cmake                     → configure, build, ctest
@@ -118,6 +118,7 @@ verify.sh (18 checks, --only / --json / --keep / --list)
  ├─ nodetools  → examples/ts/hello.ts               → esbuild bundle + tsc --noEmit
  ├─ browser    → examples/browser/dashboard.html    → screenshot + assertions + PDF + console gate
  ├─ zig        → examples/c/hello.c                 → zig cc compile + run
+ ├─ debug      → examples/debug/crash_demo.c        → gdb core dump + symbolized backtrace
  └─ display    → display.sh start/stop              → socket up + clean teardown
 ```
 
@@ -143,8 +144,8 @@ works without noise.
   "build_dir": "/tmp/arena-build",
   "log": "/tmp/arena-build/verify.log",
   "summary": {
-    "total": 18,
-    "passed": 18,
+    "total": 19,
+    "passed": 19,
     "failed": 0,
     "skipped": 0
   },

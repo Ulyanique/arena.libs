@@ -14,7 +14,7 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 set +e
 
-ALL_CHECKS=(c cpp cmake python node x11 pdfium rust cargo crates gl go bun deno nodetools browser zig display)
+ALL_CHECKS=(c cpp cmake python node x11 pdfium rust cargo crates gl go bun deno nodetools browser zig debug display)
 declare -a ONLY_LIST=()
 KEEP=0
 JSON=0
@@ -491,6 +491,29 @@ if want zig; then
         fi
     else
         fail zig "zig cc failed (see $LOG)"
+    fi
+fi
+
+# --- Debugger (optional, from debug .deb profile) ---------------------------
+if want debug; then
+    if ! have gdb; then
+        skip debug "gdb not installed (fetch_deps.py debs --profile debug + install-debs.sh)"
+    elif run_logged gcc -g -O0 -o "$BUILD/crash_demo" "$EXAMPLES/debug/crash_demo.c"; then
+        core_path="$BUILD/crash_demo.core"
+        rm -f "$core_path"
+        if run_logged "$REPO_ROOT/scripts/debug-core.sh" --core-out "$core_path" "$BUILD/crash_demo" \
+                && [ -s "$core_path" ] \
+                && bt_out="$("$REPO_ROOT/scripts/debug-core.sh" "$BUILD/crash_demo" "$core_path" 2>&1)" \
+                && grep -q 'leaf_crash' <<<"$bt_out" \
+                && grep -q 'caller_frame' <<<"$bt_out"; then
+            printf '        %s  [core: %s bytes]\n' \
+                "$(gdb --version | head -n1)" "$(stat -c%s "$core_path")"
+            pass debug "gdb core dump + symbolized backtrace"
+        else
+            fail debug "gdb did not produce symbolized core backtrace (see $LOG)"
+        fi
+    else
+        fail debug "failed to compile crash_demo (see $LOG)"
     fi
 fi
 

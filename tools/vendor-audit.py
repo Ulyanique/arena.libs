@@ -114,7 +114,7 @@ def version_ok(have: str, op: str, want: str) -> bool:
 # --------------------------------------------------------------------------
 # dependency parsing
 # --------------------------------------------------------------------------
-ALT_RE = re.compile(r"^(?P<name>[^\s(:]+)(?::\w+)?\s*(?:\(\s*(?P<op>>=|<=|>=|<<|=|>|<)\s*(?P<ver>[^)]+?)\s*\))?\s*(?:\[[^\]]*\])?\s*(?:<[^>]*>)?")
+ALT_RE = re.compile(r"^(?P<name>[^\s(:]+)(?::\w+)?\s*(?:\(\s*(?P<op>>>|<<|>=|<=|=|>|<)\s*(?P<ver>[^)]+?)\s*\))?\s*(?:\[[^\]]*\])?\s*(?:<[^>]*>)?")
 
 
 def parse_dep_groups(field: str) -> list[list[tuple[str, str, str]]]:
@@ -176,7 +176,7 @@ def select_versions(packages: list[Package]) -> tuple[dict[str, Package], list[P
         cur = chosen.get(pkg.name)
         if cur is None:
             chosen[pkg.name] = pkg
-        elif version_ok(pkg.version, ">", cur.version):
+        elif version_ok(pkg.version, ">>", cur.version):
             superseded.append(cur)
             chosen[pkg.name] = pkg
         else:

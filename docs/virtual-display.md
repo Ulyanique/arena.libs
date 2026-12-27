@@ -116,18 +116,15 @@ Mesa `.deb` set when you need real GL.
 
 ## Fonts
 
-`fonts-dejavu-core` and `fontconfig-config` are in the base image, `xfonts-base`
-is vendored but cannot configure itself (`xfonts-utils` is missing). Bitmap
-fonts for X11 core text therefore may be unavailable; applications using Xft +
-fontconfig (ImageMagick, Xft-based toolkits) still find DejaVu. If you need core
-X fonts, add `xfonts-utils` and `xfonts-base` through `fetch-vendor.sh`.
+`fonts-dejavu-core` and `fontconfig-config` are in the base image; `xfonts-base`,
+`xfonts-utils`, `xfonts-encodings`, and `fonts-urw-base35` are now vendored too,
+and applications using Xft + fontconfig also find DejaVu and URW fonts.
 
 ## Interactive look at the display
 
-There is no VNC server installed. To eyeball the display live from the Arena
-preview, start a tiny web server that serves fresh screenshots, or add `x11vnc`
-through `fetch-vendor.sh`. For most agent workflows a sequence of
-`screenshot.sh` calls is enough.
+`x11vnc` is vendored in `vendor/deb/`. For most agent workflows a sequence of
+`screenshot.sh` calls is enough, or you can start `x11vnc` against `$DISPLAY`
+when needed.
 
 ## Capturing without ImageMagick
 

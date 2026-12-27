@@ -77,7 +77,7 @@ Every entry below was observed on a real arena.ai VM. Start with
 | `Error: Can't open display: ` | `DISPLAY` unset in a non-login shell | `eval "$(./scripts/display.sh env)"` |
 | screenshot is a 2-colour grey PNG | nothing was drawn yet (empty root window) | draw after the first `Expose`; add `--delay` |
 | app never returns | no window manager, app waits for a WM | run with `--timeout`, or make the app self-terminate |
-| `xdpyinfo: command not found` | `x11-utils` is not vendored | add it: `./scripts/fetch-vendor.sh --add x11-utils`; meanwhile `display.sh status` reports geometry |
+| `xdpyinfo: command not found` | `x11-utils` not installed yet | `sudo ./scripts/install-debs.sh` (already vendored); `display.sh status` also reports geometry |
 | two parallel jobs clash on `:99` | fixed display number | let `display.sh` pick, or pass `--display :101` |
 
 ## Files, tools, misc
@@ -85,7 +85,7 @@ Every entry below was observed on a real arena.ai VM. Start with
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `file: command not found` | not in the base image | `sudo ./scripts/install-debs.sh`; if still absent, `readelf`/`objdump`/`ldd` cover most needs |
-| `gdb`/`strace`/`valgrind` missing | not in committed `vendor/` yet (`fetch-all.ps1` fetches `debug` by default) | build with `-g -fsanitize=address,undefined`, use core dumps (`ulimit -c unlimited` + `addr2line`), or carry a `fetch-all.ps1` bundle over |
+| `gdb`/`strace`/`valgrind` missing or no core dump (`ulimit -c` EPERM) | not installed yet, or `ulimit -Hc = 0` in sandbox | `sudo ./scripts/install-debs.sh` (`debug` `.deb`s are vendored); use `scripts/debug-core.sh --core-out /tmp/c.core <bin>` instead of `ulimit -c unlimited` |
 | ImageMagick refuses to convert PDF (`not authorized`) | Debian's `policy.xml` blocks the PDF coder (Ghostscript dependency) | use PDFium (`$PDFIUM_ROOT`) instead of `convert` for PDF work |
 | clock/locale weirdness in tests | container locale is `C`, TZ is UTC | set `TZ=UTC LC_ALL=C.UTF-8` explicitly in tests |
 | `sha256sum -c` fails after a `git clone` | a vendored file was truncated or transformed | re-clone; never let a text-mode tool touch `vendor/` (`.gitattributes` marks them `binary`) |

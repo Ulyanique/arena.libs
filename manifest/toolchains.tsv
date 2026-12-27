@@ -1,6 +1,10 @@
 file	kind	version	size_bytes	sha256	description
 cmake-3.31.12-linux-x86_64.tar.gz	cmake	3.31.12	55005786	0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c	Official CMake binary distribution (cmake, ctest, cpack)
 pdfium-linux-x64.tgz	pdfium	152.0.7947.0	3648074	f73d69d309fe1f33cc7269dcc99be31ec44e1cf608e31d7e2fcc6545fc2f9323	Chromium PDFium shared library + headers + CMake config
+rust-pypi/arena_rust_toolchain-1.97.0-py3-none-any.whl	rust-wheel	1.97.0	3812	6e6b05c89b97bafaf1cbf57d3a47acf56a526646bb60569211f889e109ce1153	Rust toolchain + cargo + libstd + clippy + rustfmt + wasm32 (PyPI wheel)
+rust-pypi/arena_rust_toolchain_data1-1.97.0-py3-none-any.whl	rust-wheel	1.97.0	99448109	d449884dec227a6e11a05f234b077173ec8577e6e721526ed8f0c938aeec9459	Rust toolchain + cargo + libstd + clippy + rustfmt + wasm32 (PyPI wheel)
+rust-pypi/arena_rust_toolchain_data2-1.97.0-py3-none-any.whl	rust-wheel	1.97.0	99111187	8d141cae480e2ced3a37b679a7f45f39db93f8c770459aef875a397bfadfb4b7	Rust toolchain + cargo + libstd + clippy + rustfmt + wasm32 (PyPI wheel)
+rust-pypi/arena_rust_toolchain_data3-1.97.0-py3-none-any.whl	rust-wheel	1.97.0	97581213	3a072ae64760773ea6b71dc8cc25c824bdc2d663b26e8dda5814bdaeb39147d7	Rust toolchain + cargo + libstd + clippy + rustfmt + wasm32 (PyPI wheel)
 rustc-1.97.0-x86_64-unknown-linux-gnu.tar.xz	rustc	1.97.0	81045896	0a8787303c88b018af61b5c53a0c7024d516d175e623eeab35a35eab11dbcad0	Rust compiler component only: no cargo, no libstd
-xvfb-static-glx-llvmpipe-linux-x86_64.tar.gz	other	-	35175740	28eaacf327ab83059e6337cb128352ccad6c7723e48c436f7bf6b643b562fc91	
-xvfb-static-no-glx-linux-x86_64.tar.gz	other	-	4096299	516b48830894fb55e18a96f666a9565b10cf174b9990adff3892f44b78cdaf16	
+xvfb-static-glx-llvmpipe-linux-x86_64.tar.gz	xvfb	-	35175740	28eaacf327ab83059e6337cb128352ccad6c7723e48c436f7bf6b643b562fc91	Self-contained static Xvfb binary
+xvfb-static-no-glx-linux-x86_64.tar.gz	xvfb	-	4096299	516b48830894fb55e18a96f666a9565b10cf174b9990adff3892f44b78cdaf16	Self-contained static Xvfb binary

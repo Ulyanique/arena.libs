@@ -7,78 +7,72 @@ what "done" looks like, and how to check it.
 
 | Item | Outcome |
 |------|---------|
-| #1 close the `.deb` closure | partial: +18 packages (OpenGL stack, Xvfb deps); 103 vendored, 82 installable, 21 still blocked → §1 |
-| #2 make Rust real | **done**: rustc 1.97.0 + cargo + clippy + rustfmt + libstd + LLVM tools + wasm32, offline crate builds ([rust.md](rust.md)) |
-| #7 display layer | **done**: three selectable servers incl. two static `Xvfb` builds and real OpenGL ([virtual-display.md](virtual-display.md)) |
-| — Windows fetcher | **done**: `tools/fetch/fetch_deps.py` (debs/rust/crates/github/bundle) + `spec.json` |
-| — "what is blocked" doc | **done**: [inventory.md](inventory.md), regenerated from measurements |
+| #1 close the `.deb` closure | nearly done for base/display/gl/pdf/debug: **221** vendored, **208** installable, **13** blocked (7 GTK3/WebKitGTK + 6 version drift) → §1 |
+| #2 make Rust real | **done**: rustc 1.97.0 + cargo + clippy + rustfmt + libstd + LLVM tools + wasm32 (wheels vendored in `vendor/toolchains/rust-pypi/`), offline crate builds ([rust.md](rust.md)) |
+| #3 ship a debugger | **done**: `gdb` 13.1 (+ `libc6-dbg`), `strace`, `ltrace`, `valgrind`, `file` vendored; `scripts/debug-core.sh`; `verify.sh` `debug` core+bt check passes |
+| #7 display layer | **done**: three selectable servers incl. two static `Xvfb` builds, real OpenGL, `xdotool`, `scrot`, `x11vnc`, `xfonts-base`/`xfonts-utils` ([virtual-display.md](virtual-display.md)) |
+| — Windows fetcher | **done**: `tools/fetch/fetch_deps.py` (`debs`/`rust`/`crates`/`github`/`stacks`/`bundle`/`split`/`join`) + `spec.json` (`default_profiles` incl. `debug`) + `fetch-all.ps1` |
+| — "what is blocked" & limits | **done**: [inventory.md](inventory.md) and [limits.md](limits.md) (`scripts/resources.sh`), regenerated from measurements |
+| — machine-readable & preflight | **done**: `verify.sh --json` (schema v1, [architecture.md](architecture.md#machine-readable-output---json-schemas)) and `make preflight` |
 
 ---
 
-## P0 — the repository does not yet deliver its core promise
+## P0 — the remaining closure gap
 
-### 1. Close the `.deb` dependency closure
+### 1. Close the `.deb` dependency closure (GTK3/WebKitGTK + drift)
 
-**Now:** 103 vendored packages, 82 installable, **21 cannot be configured** on a
-pristine VM, 57 names missing — the GTK3/WebKitGTK `-dev` chain mostly
-(`libatk*`, `libcairo2-dev`, `libpango1.0-dev`, `libgdk-pixbuf-2.0-dev`,
+**Now:** 221 vendored packages, 208 installable, **13 cannot be configured in
+`--strict` mode**, 38 names missing — exclusively the GTK3/WebKitGTK `-dev`
+chain (`libatk*`, `libcairo2-dev`, `libpango1.0-dev`, `libgdk-pixbuf-2.0-dev`,
 `libepoxy-dev`, `libffi-dev`, `libmount-dev`, `libpcre2-dev`, `gir1.2-*`,
-`libgtk-3-0/-common`, `libwebkit2gtk-4.1-0` …) plus `libice6`, `libsm6`,
-`libdrm-common`, `libegl-mesa0`, `libsensors-config`, `x11-common`,
-`xfonts-utils`. Full list: [inventory.md](inventory.md#3-the-vendored-set-exactly).
+`libgtk-3-0/-common`, `libwebkit2gtk-4.1-0` …) plus 6 exact-version runtime
+drifts (`libegl-mesa0`, `liblzma-dev`, `libssl-dev`, `libxi-dev`,
+`libzstd-dev`, `zlib1g-dev`). Full list:
+[inventory.md](inventory.md#3-the-vendored-set-exactly).
 
 **Fastest fix:** `py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui` on
 Windows (it resolves the closure), then `bundle` and re-run `tools/vendor-audit.py`.
 
-**Why it hurts:** `xvfb` cannot start without `libgl1`; the workaround is a
-hand-built stub. `xserver-common`, `xfonts-base`, `x11proto-dev`, `libxt6`,
-`libxaw7` are all unusable in strict mode. An "offline package repository" that
-cannot install its own contents is not yet a package repository.
+**Why it hurts:** `cpp-base`, `display`, `gl`, `pdf`, and `debug` now all
+install cleanly, so only GTK3/WebKitGTK projects remain blocked in strict mode.
+An "offline package repository" that fails `--strict` on its remaining `-dev`
+tail still trips callers expecting zero unmet deps.
 
 **Done when:** `./scripts/audit-deps.sh --require-all` exits 0, and
 `sudo ./scripts/install-debs.sh --strict` succeeds with zero forced dependencies.
 
-**How:** on a networked machine
-`./scripts/fetch-vendor.sh --missing && ./scripts/gen-manifest.sh`, commit,
-then `./scripts/verify.sh` on the VM. For the drift, either vendor the exact
-runtime versions or drop the pinned `-dev` packages. Add a CI job that runs
-`audit-deps.sh --require-all` against a `debian:12` container so the closure
-cannot silently rot again.
+**How:** fetch `cpp-gui` (and matching runtime pins or drop the unneeded GTK3
+stubs), run `./scripts/gen-manifest.sh`, commit, then `./scripts/verify.sh` on
+the VM. Add a CI job that runs `audit-deps.sh --require-all` against a
+`debian:12` container so the closure cannot silently rot again.
 
 ### 2. Make Rust real ✅ done
 
 **Was:** `rustc` 1.97 without `libstd` — `rustc hello.rs` failed with `E0463`, no
 `cargo`, no crates.
 
-**Now:** `scripts/install-rust.sh` installs the `arena-rust-toolchain` wheels
-through `tools/rust_toolchain.py` (fixes the upstream `data4` import and the
-external-`zstd` dependency), `scripts/install-crates.sh` builds a verified
+**Now:** the 4 `arena-rust-toolchain` wheels (283 MB) are vendored in
+`vendor/toolchains/rust-pypi/`, `scripts/install-rust.sh` installs them
+offline through `tools/rust_toolchain.py` (fixes the upstream `data4` import and
+the external-`zstd` dependency), `scripts/install-crates.sh` builds a verified
 `vendor/` tree, and `verify.sh` passes `rust`, `cargo` and `crates`.
 
 **Remaining:** `rustdoc` (no `cargo doc`), the `rust-analyzer` binary, and
 cross-targets other than `x86_64` + `wasm32`. Options: fetch the official
 `rust-docs`/`rust-src` components, or add them to the PyPI payload.
 
-### 3. Ship a debugger
+### 3. Ship a debugger ✅ done
 
-**Now:** no `gdb`, `lldb`, `strace`, `ltrace`, `valgrind` in the committed
-`vendor/` yet. Debugging on the bare repo is limited to
-`-fsanitize=address,undefined`, core dumps and `addr2line`;
-`scripts/doctor.sh` reports `debug with gdb: NO`. The `debug` profile (`gdb`,
-`libc6-dbg`, `strace`, `ltrace`, `valgrind`, `file`, ~25 MB) is now part of
-`default_profiles` in `tools/fetch/spec.json` and `fetch-all.ps1` defaults.
+**Was:** no `gdb`, `lldb`, `strace`, `ltrace`, `valgrind`; `scripts/doctor.sh`
+reported `debug with gdb: NO`.
 
-**Why it hurts:** "test and debug" is an explicit goal of this repo.
-
-**Done when:** the bundle is carried over, `gdb --version` works (note:
-`libpython3.11`/`libc6-dbg` pins may need default graceful mode rather than
-`--strict`), and `verify.sh` has a `debug` check that loads a core file and
-prints a backtrace.
-
-**How:** run `tools\fetch\fetch-all.ps1` on Windows (now includes `debug` by
-default; or `py -3 tools\fetch\fetch_deps.py debs --profile debug`), then carry
-the bundle over. Note `gdb` needs a PTY for interactive use; add a
-`scripts/debug-core.sh` helper for non-interactive backtrace extraction.
+**Now:** the `debug` profile (`gdb` 13.1, `libc6-dbg`, `strace` 6.1, `ltrace`
+0.7.3, `valgrind` 3.19.0, `file` 5.44) is vendored in `vendor/deb/` and included
+in `default_profiles` in `tools/fetch/spec.json`; `scripts/debug-core.sh` extracts
+core files and symbolized backtraces without a PTY (even with `ulimit -Hc = 0`);
+`scripts/doctor.sh` reports `debug with gdb: YES`; and `scripts/verify.sh` runs
+the `debug` check (compiles `examples/debug/crash_demo.c`, captures a core dump,
+loads it in `gdb`, and verifies symbolized frames).
 
 ### 4. CI that mirrors the VM
 
@@ -166,10 +160,12 @@ installs from PyPI-less tarball or vendored) covering: `display.sh` state machin
    URL. Add `url` + `retrieved_at` columns (derivable from
    `apt-get install --print-uris` on the fetching machine) so any package can be
    re-fetched and verified later.
-10. **Repository weight.** 237 MB in `vendor/` for binaries that never change.
-    Options: keep as-is (simplest, works offline, and GitHub release assets are
-    blocked on the VM anyway), or move larger stacks into split transfer bundles
-    / PyPI-fetched wheels (`bundle --lean` already drops 360 MB of Rust payloads).
+10. **Repository weight.** 587 MB in `vendor/` (283 MB Rust wheels + 134 MB
+    `.deb`s + 171 MB toolchains; and the unused 78 MB compiler-only `rustc-1.97.0`
+    tarball could also be pruned once confirmed nothing calls it). Options: keep
+    as-is (simplest, 100% offline; GitHub release assets are blocked on the VM),
+    or drop `rust-pypi/` from git and fetch it from PyPI on the VM (`bundle --lean`
+    already keeps transfer bundles small).
 11. **Machine-readable output everywhere.** ✅ **done**: `doctor.sh --json`,
     `resources.sh --json`, `audit-deps.sh --json`, `browser.sh check --json`,
     and `verify.sh --json` (schema v1) are all implemented and documented in

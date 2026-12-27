@@ -118,7 +118,7 @@ jobs:
           d = json.load(sys.stdin)
           assert d["schema_version"] == 1
           assert isinstance(d["ok"], bool) and d["ok"]
-          assert d["summary"]["total"] == len(d["checks"]) == 18
+          assert d["summary"]["total"] == len(d["checks"]) == 19
           print("verify --json:", d["summary"])
           PY
 
