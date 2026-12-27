@@ -515,13 +515,14 @@ try {
             Write-Host "    cd ~/arena.libs"
             Write-Host "    sudo ./scripts/bootstrap.sh"
             Write-Host "    ./scripts/verify.sh                  # 18 checks"
+            Write-Host "    sudo ./scripts/gen-manifest.sh        # checksums for the new .deb files"
             if ($WithStacks -or $Everything) {
                 Write-Host "    sudo ./scripts/install-runtimes.sh --vendor   # Go, JDK, .NET, PHP, devtools"
             }
             Write-Host ""
-            Write-Host "  No shared folder? Publish it as a release asset and pull it on the VM:"
-            Write-Host ('    gh release create bundle "' + $bundlePath.FullName + '" --repo Ulyanique/arena.libs')
-            Write-Host "    gh release download bundle --pattern '*.zip' --repo Ulyanique/arena.libs"
+            Write-Host "  No shared folder? Upload it in the arena.ai chat/file panel (the file lands"
+            Write-Host "  in the workspace), or scp it. A GitHub release asset will NOT work: the VM"
+            Write-Host "  cannot reach release-assets.githubusercontent.com."
         } else {
             Write-Host ("  files are in " + (Join-Path $repoRoot 'vendor'))
         }
