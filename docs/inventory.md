@@ -6,7 +6,12 @@ Status of this document: **measured on 2026-12-27** on a fresh arena.ai VM
 a command you can re-run — that is the point: when the platform changes, this
 table changes, and the commands tell you which row moved.
 
+Hardware and sandbox ceilings (CPU, RAM, disk, GPU, KVM, containers, devices) are
+a separate subject: they are measured in [limits.md](limits.md), because no
+`vendor/` entry can change them.
+
 ```bash
+scripts/resources.sh                   # cpu, RAM, disk, GPU, KVM, ulimits
 scripts/doctor.sh                      # the whole matrix, live
 scripts/verify.sh                      # 18 build/run/render checks, PASS/FAIL/SKIP
 python3 tools/fetch/fetch_deps.py doctor   # reachability, from the fetcher's view

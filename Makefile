@@ -12,8 +12,8 @@ S     := scripts
 .DEFAULT_GOAL := help
 .PHONY: help bootstrap online debs toolchains rust xvfb-static crates fetch-help \
         pytools pytools-all browser node-tools runtimes stack-help gl-stub doctor \
-        verify audit manifest manifest-check display display-stop display-status \
-        display-gl screenshot web-shot clean
+        verify audit manifest manifest-check resources display display-stop \
+        display-status display-gl screenshot web-shot clean
 
 help: ## show this help
 	@printf '\narena.libs targets:\n\n'
@@ -78,6 +78,9 @@ doctor: ## capability report for the current VM
 
 verify: ## build and run all smoke tests
 	@$(S)/verify.sh
+
+resources: ## what this VM actually has: cpu, RAM, disk, GPU, KVM, ulimits
+	@$(S)/resources.sh
 
 audit: ## check the vendored package set for missing dependencies
 	@$(S)/audit-deps.sh

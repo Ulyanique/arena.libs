@@ -91,6 +91,12 @@ scripts/browser.sh pdf report.html --out /tmp/report.pdf
    run cannot silently change.
 6. **Report gaps honestly.** If something is missing, say which row of
    `docs/stack.md` it is and which command closes it.
+7. **Respect the hardware budget.** The VM has **2 vCPU, 3.9 GB RAM, ~10 GB
+   free disk, no GPU, no `/dev/kvm`, no container engine**. Nothing you install
+   changes that: no CUDA, no `docker build`, no Android emulator, and a 3 GB
+   model does not fit. Build with `-j2`, keep one heavy service at a time, and
+   for "can I run X here?" read [docs/limits.md](docs/limits.md) — or run
+   `scripts/resources.sh` and quote its verdict line.
 
 ---
 
@@ -127,6 +133,12 @@ Rust/Go/JDK/Chromium versions.
 ---
 
 ## 5. Capability summary (short)
+
+Hardware ceiling, measured with `scripts/resources.sh`: 2 vCPU (AVX2/AVX-512),
+3.9 GB RAM, no swap by default, 20 GB disk with ~10 GB free after provisioning,
+no GPU (`llvmpipe`/SwiftShader only), no `/dev/kvm`, no docker, no audio/video
+devices. Everything outside the repository is wiped between sessions.
+
 
 | Works now, no upload | Needs a bundle |
 |----------------------|----------------|

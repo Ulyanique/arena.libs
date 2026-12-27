@@ -15,6 +15,7 @@ One command for everything the VM itself can reach (PyPI + npm):
 ```console
 $ sudo scripts/provision-online.sh   # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
 $ scripts/verify.sh                  # 18 checks: build, run, render, screenshot
+$ scripts/resources.sh               # 2 vCPU / 3.9 GB / 10.6 GB free / no GPU
 ```
 
 Blocked dependency (GTK3, JDK, .NET, PHP, gdb, static CLIs)? Fetch it on Windows, carry it over:
@@ -385,8 +386,14 @@ Rules for adding a vendored file:
 
 ## 7. Known gaps
 
-See [docs/inventory.md](docs/inventory.md) for the measured state and
+See [docs/inventory.md](docs/inventory.md) for the measured state,
+[docs/limits.md](docs/limits.md) for what the machine physically is and
 [docs/roadmap.md](docs/roadmap.md) for the prioritized list. Headline items:
+
+- **Hardware**: 2 vCPU, 3.9 GB RAM, ~10 GB free disk, **no GPU**, **no
+  `/dev/kvm`**, no container engine, no audio/camera. No bundle fixes any of
+  that — but swap, ulimits and parallelism do help. Measured numbers, the
+  "can I run X here?" table and the mitigations: [docs/limits.md](docs/limits.md).
 
 - **GUI toolkits**: the GTK3/WebKitGTK `-dev` chain is not complete — 21 of the
   103 vendored packages cannot install yet, 57 names are missing. One
@@ -405,6 +412,7 @@ See [docs/inventory.md](docs/inventory.md) for the measured state and
 |----------|----------|
 | [AGENTS.md](AGENTS.md) | **the one page to hand an agent together with the repo URL** |
 | [docs/stack.md](docs/stack.md) | **stack coverage matrix** and a recipe per ecosystem |
+| [docs/limits.md](docs/limits.md) | **VM resources and the limits no download can fix** (no GPU, no KVM, 2 vCPU, 4 GB RAM) |
 | [docs/inventory.md](docs/inventory.md) | **what works and what is blocked on arena.ai**, measured |
 | [docs/architecture.md](docs/architecture.md) | how the pieces fit, script reference, data flow |
 | [docs/rust.md](docs/rust.md) | Rust toolchain routes, offline crates, the pitfalls |

@@ -15,6 +15,7 @@ $ ./scripts/verify.sh              # собрать и запустить все
 ```console
 $ sudo scripts/provision-online.sh   # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
 $ scripts/verify.sh                  # 18 проверок: сборка, запуск, рендер, скриншот
+$ scripts/resources.sh               # 2 vCPU / 3.9 ГБ / 10.6 ГБ свободно / без GPU
 ```
 
 Закрытая зависимость (GTK3, JDK, .NET, PHP, gdb, статические утилиты)? Скачайте её на Windows и принесите на VM:
@@ -298,7 +299,60 @@ git pull && ./scripts/install-debs.sh --strict && ./scripts/verify.sh
 - **Хак помечается хаком.** GL-заглушка опциональна, о ней сообщается, и она
   не попадает в стандартный путь загрузчика.
 
-## 7. Известные пробелы
+## 7. Ограничения VM — что нельзя обойти даже с докачкой
+
+Ресурсы замерены `scripts/resources.sh` 2026-12-27. Подробности, замеры
+пропускной способности и таблица «можно ли это здесь запустить» —
+[docs/limits.md](docs/limits.md).
+
+| Ресурс | Замерено | Что это значит |
+|---|---|---|
+| CPU | **2 vCPU** Xeon 2.6 ГГц, AVX2 + AVX-512 | сборки идут примерно вдвое медленнее, `-j4` ничего не даёт |
+| RAM | **3.9 ГБ**, swap **0** | один линк LLVM или модель на 3 ГБ — уже потолок |
+| Диск | **20.3 ГБ**, свободно **~10.6 ГБ** | JDK и .NET влезают, датасет на 5 ГБ — нет |
+| GPU | нет `/dev/dri`, нет `nvidia-smi` | CUDA/ROCm невозможны; рендер — llvmpipe и SwiftShader на CPU |
+| Виртуализация | `/dev/kvm` отсутствует | Android-эмулятор, вложенные VM, KVM-CI — невозможны |
+| Контейнеры | нет docker/podman, нет сокета | `docker build`, compose, testcontainers — невозможны |
+| Устройства | нет `/dev/snd`, `/dev/video0`; есть `/dev/fuse`, `/dev/loop0`, `/dev/net/tun` | аудио и видео-захват невозможны; FUSE и loop-монтирование — можно |
+| Права | uid 1001 + sudo без пароля | доступно всё на машине; ограничение — в её размере |
+| ulimits | nofile **1024** / 524288, locked memory 8 МБ | браузер или проект на 500 файлов упирается в 1024 дескриптора |
+
+Жёсткие ограничения — не лечатся ни бандлом, ни установкой пакетов:
+
+- **нет GPU** → обучение и fine-tune, CUDA-сборки torch, 60 fps графика —
+  вычёркиваем. CPU-инференс (llama.cpp с AVX2, onnxruntime) и OpenGL 4.5 через
+  llvmpipe работают, но медленно;
+- **нет контейнерного движка** — если задача сформулирована как «в docker»,
+  её надо переписать, а не обходить;
+- **нет `/dev/kvm`** — никакой вложенной виртуализации; Xvfb — это не
+  виртуализация, а пользовательский X-сервер, поэтому он работает;
+- **≈10 ГБ свободного диска** — большие SDK влезают, датасеты и модели нет;
+- **вне репозитория ничего не сохраняется** между сессиями: `/opt/arena/libs`,
+  установленные `.deb` и ссылки в `/usr/local/bin` исчезают, `sudo
+  scripts/bootstrap.sh` (~2 мин, без сети) запускается заново;
+- **одна команда агента ограничена ~30 минутами**, поэтому долгие сборки и
+  dev-серверы — только фоновыми процессами; наружу открыт лишь allow-list из
+  пяти хостов (см. [docs/inventory.md](docs/inventory.md)).
+
+Мягкие ограничения — лечатся на месте, всё проверено на VM:
+
+| Ограничение | Чем лечится |
+|---|---|
+| нет swap | `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile` |
+| nofile 1024 | `ulimit -n 65535` перед тяжёлой задачей (жёсткий предел 524288) |
+| 2 ядра | `MAKEFLAGS=-j2`, `CARGO_BUILD_JOBS=2`, `GOFLAGS=-p=2` |
+| C-локаль | `export LANG=C.UTF-8 LC_ALL=C.UTF-8` |
+| мало `/dev/shm` | `sudo mount -t tmpfs -o size=4g tmpfs /mnt/shm` или `--disable-dev-shm-usage` |
+| долгая сборка | `nohup ./build.sh >/tmp/build.log 2>&1 &` и чтение лога отдельно |
+
+```bash
+scripts/resources.sh            # таблица ресурсов
+scripts/resources.sh --json     # то же машинно-читаемо
+scripts/resources.sh --net      # + проверка пяти доступных хостов
+scripts/resources.sh --bench    # + замер CPU и диска
+```
+
+## 8. Известные пробелы
 
 Замеры — в [docs/inventory.md](docs/inventory.md), приоритеты — в
 [docs/roadmap.md](docs/roadmap.md). Кратко:
@@ -315,12 +369,13 @@ git pull && ./scripts/install-debs.sh --strict && ./scripts/verify.sh
    `rust-analyzer`, кросс-таргеты только `x86_64-unknown-linux-gnu` и
    `wasm32-unknown-unknown`.
 
-## 8. Документация
+## 9. Документация
 
 | Документ | Содержание |
 |----------|------------|
 | [AGENTS.md](AGENTS.md) | **одна страница, которую дают агенту вместе со ссылкой на репозиторий** |
 | [docs/stack.md](docs/stack.md) | **матрица покрытия стека** и рецепт на каждую экосистему |
+| [docs/limits.md](docs/limits.md) | **ресурсы VM и ограничения, которые не обойти докачкой** (нет GPU, нет KVM, 2 vCPU, 4 ГБ RAM) |
 | [docs/inventory.md](docs/inventory.md) | **что работает, а что заблокировано на arena.ai** — с замерами |
 | [docs/architecture.md](docs/architecture.md) | как всё устроено, поток провижининга, контракт путей |
 | [docs/rust.md](docs/rust.md) | тулчейн Rust, офлайн-крейты, подводные камни |

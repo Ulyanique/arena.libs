@@ -14,6 +14,20 @@ Every entry below was observed on a real arena.ai VM. Start with
 | `install-toolchains.sh` says *libstd is NOT present* | the vendored Rust tarball is the `rustc` component only | `sudo scripts/install-rust.sh --source pypi` (see [rust.md](rust.md)) |
 | scripts cannot write `/opt/arena/libs` | prefix is root-owned | run with `sudo`, or export `ARENA_PREFIX=$HOME/.arena ARENA_BIN_LINK_DIR=$HOME/.local/bin` |
 
+## Resources
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| build or test dies with `Killed` / `signal: killed` | OOM: 3.9 GB RAM, no swap | `-j2`, `CARGO_PROFILE_DEV_DEBUG=0`, or add a swapfile — see [limits.md](limits.md#3-soft-limits--fixable-here) |
+| `Too many open files` / `EMFILE` (Chromium, watchers, large projects) | `nofile` default is 1024 | `ulimit -n 65535` before the command (hard limit is 524288) |
+| a build takes far longer than on a laptop | 2 vCPU, software rendering | expected; parallelism above 2 gains nothing, and llvmpipe screenshots are CPU-bound |
+| CUDA/ROCm/torch wants a device | no `/dev/dri`, no driver | impossible here; use CPU wheels, `llama.cpp`, `onnxruntime` — see [limits.md](limits.md#21-no-gpu) |
+| `docker build` / `docker compose` / testcontainers fail | no engine, no socket, no `/dev/kvm` | not fixable; use `chroot`/`unshare`, or run the container elsewhere — [limits.md](limits.md#23-no-container-engine) |
+| `systemctl start x` → `Failed to connect to bus` | systemd is pid 1 but there is no dbus | start the process directly in the background (`nohup … &`) |
+| earlier session's toolchains are gone | only the repository is snapshot-persisted | re-run `sudo scripts/bootstrap.sh` (and `provision-online.sh` if needed) |
+| command killed after ~30 minutes | harness cap on a single foreground command | run it as a background process and read the log |
+| non-ASCII text breaks in C programs | `LANG` is empty (Python is UTF-8 anyway) | `export LANG=C.UTF-8 LC_ALL=C.UTF-8` |
+
 ## Rust and cargo
 
 | Symptom | Cause | Fix |

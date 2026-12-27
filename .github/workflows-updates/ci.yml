@@ -53,6 +53,12 @@ jobs:
           python3 tools/fetch/fetch_deps.py selftest
           python3 tools/fetch/fetch_deps.py profiles
 
+      - name: resource report is valid JSON
+        run: |
+          chmod +x scripts/resources.sh
+          scripts/resources.sh --json | python3 -m json.tool > /dev/null
+          echo "resources.sh: json ok"
+
       - name: PowerShell parses the Windows fetcher
         run: |
           # pwsh is preinstalled on GitHub runners; this catches syntax errors
