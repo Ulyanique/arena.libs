@@ -7,7 +7,7 @@ software on a machine that cannot reach the Debian mirrors.
 ```console
 $ sudo ./scripts/bootstrap.sh      # install everything that is vendored
 $ ./scripts/doctor.sh              # what can this VM do right now?
-$ ./scripts/verify.sh              # build + run every smoke test (13 checks)
+$ ./scripts/verify.sh              # build + run every smoke test (18 checks)
 ```
 
 One command for everything the VM itself can reach (PyPI + npm):
