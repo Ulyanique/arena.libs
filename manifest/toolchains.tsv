@@ -1,0 +1,4 @@
+file	kind	version	size_bytes	sha256	description
+cmake-3.31.12-linux-x86_64.tar.gz	cmake	3.31.12	55005786	0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c	Official CMake binary distribution (cmake, ctest, cpack)
+pdfium-linux-x64.tgz	pdfium	152.0.7947.0	3648074	f73d69d309fe1f33cc7269dcc99be31ec44e1cf608e31d7e2fcc6545fc2f9323	Chromium PDFium shared library + headers + CMake config
+rustc-1.97.0-x86_64-unknown-linux-gnu.tar.xz	rustc	1.97.0	81045896	0a8787303c88b018af61b5c53a0c7024d516d175e623eeab35a35eab11dbcad0	Rust compiler component only: no cargo, no libstd

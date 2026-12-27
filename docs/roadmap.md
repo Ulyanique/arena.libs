@@ -1,0 +1,179 @@
+# Proposed improvements (roadmap)
+
+Ordered by (impact ÷ effort). Each item states the current state, why it hurts,
+what "done" looks like, and how to check it. The first four items are what
+actually stands between this repository and its stated purpose.
+
+---
+
+## P0 — the repository does not yet deliver its core promise
+
+### 1. Close the `.deb` dependency closure
+
+**Now:** 85 vendored packages, 18 of them cannot be configured on a pristine VM.
+12 packages are missing entirely (`libgl1`, `libglx0`, `libegl-mesa0`, `libdrm2`,
+`libxpm4`, `libsm6`, `libice6`, `x11-common`, `x11-utils`, `libpthread-stubs0-dev`,
+`libsensors-config`, `x11proto-core-dev`, `xorg-sgml-doctools`, `xfonts-utils`),
+3 more are version drift (`zlib1g`, `liblzma5`, `libzstd1`).
+
+**Why it hurts:** `xvfb` cannot start without `libgl1`; the workaround is a
+hand-built stub. `xserver-common`, `xfonts-base`, `x11proto-dev`, `libxt6`,
+`libxaw7` are all unusable in strict mode. An "offline package repository" that
+cannot install its own contents is not yet a package repository.
+
+**Done when:** `./scripts/audit-deps.sh --require-all` exits 0, and
+`sudo ./scripts/install-debs.sh --strict` succeeds with zero forced dependencies.
+
+**How:** on a networked machine
+`./scripts/fetch-vendor.sh --missing && ./scripts/gen-manifest.sh`, commit,
+then `./scripts/verify.sh` on the VM. For the drift, either vendor the exact
+runtime versions or drop the pinned `-dev` packages. Add a CI job that runs
+`audit-deps.sh --require-all` against a `debian:12` container so the closure
+cannot silently rot again.
+
+### 2. Make Rust real (`rust-std` + `cargo` + offline registry)
+
+**Now:** `rustc` 1.97 without `libstd`. `rustc hello.rs` fails with `E0463`; no
+`cargo`, no crates.
+
+**Why it hurts:** Rust is one of the three languages people most often want in a
+sandbox, and the current tarball creates the *appearance* of support.
+
+**Done when:** `./scripts/verify.sh --only rust` passes and
+`cargo build --offline` works against a vendored registry.
+
+**How:** `fetch-vendor.sh --rust` already downloads `rust-std` and `cargo`;
+`install-toolchains.sh` must install them into the same prefix, and the repo
+needs a documented `cargo vendor` + `.cargo/config.toml` recipe (offline source
+replacement). Add `rustdoc`/`clippy`/`rustfmt` components to the same fetch.
+
+### 3. Ship a debugger
+
+**Now:** no `gdb`, `lldb`, `strace`, `ltrace`, `valgrind`. Debugging is limited to
+`-fsanitize=address,undefined`, core dumps and `addr2line`.
+`scripts/doctor.sh` reports `debug with gdb: NO`.
+
+**Why it hurts:** "test and debug" is an explicit goal of this repo.
+
+**Done when:** `gdb --version` works and `verify.sh` has a `debug` check that
+loads a core file and prints a backtrace.
+
+**How:** vendor `gdb`, `libdebuginfod1`, `strace`, `ltrace`, `valgrind` (+ their
+`-dbg`/`-dev` deps) through `fetch-vendor.sh`. Note `gdb` needs a PTY for
+interactive use; add a `scripts/debug-core.sh` helper for non-interactive
+bt extraction.
+
+### 4. CI that mirrors the VM
+
+**Now:** nothing prevents a broken `vendor/` from being committed.
+
+**Done when:** a GitHub Actions workflow runs, inside `debian:12`. The pipeline
+is already written and tested by hand — copy `examples/ci/github-actions.yml` to
+`.github/workflows/ci.yml` (that step needs a token with `workflows` permission):
+
+```yaml
+- run: ./scripts/gen-manifest.sh --check
+- run: ./scripts/audit-deps.sh --require-all
+- run: sudo ./scripts/install-debs.sh --strict
+- run: sudo ./scripts/install-toolchains.sh
+- run: ./scripts/doctor.sh --strict
+- run: ./scripts/verify.sh
+- run: shellcheck -x scripts/*.sh scripts/lib/*.sh   # shellcheck-py wheel
+- run: python3 -m py_compile tools/vendor-audit.py
+```
+
+Plus a scheduled job that compares the vendored set against a fresh
+`apt-get install --print-uris` resolution to catch upstream removals.
+
+---
+
+## P1 — capability gaps that block real projects
+
+### 5. A GUI toolkit set (the display can render; almost nothing can use it)
+
+**Now:** raw Xlib/Xaw only. No Xft, cairo, pango, GTK, Qt, Tcl/Tk, `python3-tk`.
+Every "build a desktop app and screenshot it" request fails at `./configure`.
+
+**Done when:** `examples/gtk/hello.c` and a Tkinter script both run under
+`run-in-display.sh` and produce non-empty screenshots.
+
+**How:** vendor `libxft2`, `libfontconfig1-dev`, `libcairo2(-dev)`,
+`libpango1.0(-dev)`, `libgdk-pixbuf-2.0-0`, `libgtk-3(-dev)`, `qtbase5-dev`,
+`tcl`, `tk`, `python3-tk`. That is ~60 packages — worth a second vendor group,
+e.g. `vendor/deb/bookworm/amd64/gui/`, installed by `install-debs.sh --group gui`.
+
+### 6. Add the missing languages
+
+| Language | Cheapest realistic path | Status here |
+|----------|------------------------|-------------|
+| Zig | `scripts/install-pytools.sh --profile zig` (PyPI wheel) | ✅ done in this repo |
+| Java (JRE) | `scripts/install-pytools.sh --profile java` (jdk4py wheel) | ✅ done (no `javac`) |
+| Java (JDK) | vendor `openjdk-17-jdk-headless` or a Temurin tarball via GitHub releases | todo |
+| Go | GitHub release tarball of the toolchain + `GOFLAGS=-mod=vendor` | todo |
+| .NET | Microsoft's tarball is on `dot.net`, blocked; needs a GitHub mirror | todo |
+| Ruby / PHP / Lua | compile from GitHub source (deps: `libssl-dev`, `libxml2-dev`, `libreadline-dev`) or vendor `.deb`s | todo |
+| Haskell / OCaml | large, low demand → last | todo |
+
+Each addition follows the four-step pattern in [languages.md](languages.md):
+acquire → vendor → install idempotently → prove with an example + a `verify.sh`
+check + a `doctor.sh` line.
+
+### 7. Make the display layer production-grade
+
+- `--dpi` and font path plumbing (`fontconfig` config written by `display.sh`).
+- Optional tiny window manager so multi-window apps behave (needs `twm`/`fluxbox`).
+- `xdotool` for synthetic clicks/typing → real UI interaction tests.
+- `x11vnc` + a small web viewer for live inspection from the Arena preview.
+- Video capture (`ffmpeg -f x11grab`) for "prove the animation ran" checks.
+- A `screenshot --compare-with baseline.png` mode returning a diff score, so
+  visual regressions are testable rather than eyeballed.
+
+### 8. Self-tests for the scripts
+
+`verify.sh` tests the *toolchains*, not the *scripts*. Add `bats` (single-file,
+installs from PyPI-less tarball or vendored) covering: `display.sh` state machine,
+`vendor-audit.py` resolver against a synthetic `.deb` set, `env.sh` in a clean
+`env -i` shell, `gen-manifest.sh --check` failure modes.
+
+---
+
+## P2 — hygiene and ergonomics
+
+9. **Record provenance.** `manifest/packages.tsv` has checksums but no source
+   URL. Add `url` + `retrieved_at` columns (derivable from
+   `apt-get install --print-uris` on the fetching machine) so any package can be
+   re-fetched and verified later.
+10. **Repository weight.** 187 MB in git for binaries that never change. Options:
+    keep as-is (simplest, works offline), or move `vendor/` to release assets +
+    a `scripts/pull-vendor.sh` that downloads from GitHub releases (still
+    allowlisted). Measure clone time on the VM before deciding.
+11. **Machine-readable output everywhere.** `doctor.sh --json` exists; add
+    `verify.sh --json` and `audit-deps.sh --json` (already there) and document a
+    small stable schema so agents can branch on capabilities instead of parsing
+    human text.
+12. **`--offline` hardening.** Add a `scripts/assert-offline.sh` used by CI to
+    fail if any provisioning script references a non-allowlisted host; run the
+    suite inside a network namespace with only the allowlist routed.
+13. **arm64 support.** Everything is `amd64`-only. Structure the vendor tree by
+    architecture (`vendor/deb/bookworm/{amd64,arm64}/`) so a second target does
+    not require a rewrite.
+14. **SBOM + licenses.** `manifest/INVENTORY.md` lists packages; generate a
+    proper SPDX/CycloneDX SBOM (`dpkg-deb` fields + checksums) so downstream can
+    audit licensing.
+15. **Signed manifests.** `SHA256SUMS` currently proves integrity, not
+    authenticity. Add `SHA256SUMS.minisig` and verify it in `bootstrap.sh`.
+16. **Faster bootstrap.** 18 s today, dominated by `dpkg` and xz decompression of
+    the Rust tarball. Skip already-installed `.deb`s (compare `dpkg-query` first)
+    and cache the extracted rustc prefix.
+
+---
+
+## What is deliberately *not* planned
+
+- **A full apt replacement** (PEP-425-style solver, repository metadata, signatures).
+  `tools/vendor-audit.py` is ~400 lines and solves the actual problem; a real
+  solver is not worth the maintenance here.
+- **ISOLATED containers inside the VM.** The sandbox is already the isolation
+  boundary.
+- **Chasing upstream versions.** The set targets Debian 12 exactly. Mixing
+  suites is how "works on my machine" starts.

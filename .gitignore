@@ -1,0 +1,22 @@
+# Build output of scripts/verify.sh and friends
+/tmp/
+/build/
+*.o
+*.a
+*.so
+!vendor/**/*.so
+
+# Local scratch
+*.log
+*.png
+!docs/**/*.png
+!assets/**/*.png
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Node
+node_modules/

@@ -1,0 +1,69 @@
+# Thin, memorable entry points for scripts/. Nothing here needs network access.
+#
+#   make            -> help
+#   make bootstrap  -> provision this VM (packages + toolchains + env)
+#   make verify     -> build/run every smoke test
+#   make doctor     -> what can this VM do right now
+#   make display    -> start the virtual X display and print the DISPLAY value
+
+SHELL := /usr/bin/env bash
+S     := scripts
+
+.DEFAULT_GOAL := help
+.PHONY: help bootstrap debs toolchains pytools pytools-all gl-stub doctor verify \
+        audit manifest manifest-check display display-stop display-status screenshot clean
+
+help: ## show this help
+	@printf '\narena.libs targets:\n\n'
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
+		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[1m%-16s\033[0m %s\n", $$1, $$2}'
+	@printf '\nPrefix: %s\n\n' "$${ARENA_PREFIX:-/opt/arena/libs}"
+
+bootstrap: ## install vendored packages + toolchains, write env, run doctor
+	@$(S)/bootstrap.sh
+
+debs: ## install only the vendored .deb set
+	@$(S)/install-debs.sh
+
+toolchains: ## unpack only cmake/rustc/pdfium
+	@$(S)/install-toolchains.sh
+
+pytools: ## add ninja/meson/pytest/... from PyPI (needs network)
+	@$(S)/install-pytools.sh --profile base
+
+pytools-all: ## every PyPI tool this repo knows about (zig, linters, ...)
+	@$(S)/install-pytools.sh --profile all
+
+gl-stub: ## build the emergency libGL.so.1 shim for Xvfb
+	@$(S)/xvfb-gl-stub.sh
+
+doctor: ## capability report for the current VM
+	@$(S)/doctor.sh
+
+verify: ## build and run all smoke tests
+	@$(S)/verify.sh
+
+audit: ## check the vendored package set for missing dependencies
+	@$(S)/audit-deps.sh
+
+manifest: ## regenerate manifest/SHA256SUMS + inventory
+	@$(S)/gen-manifest.sh
+
+manifest-check: ## verify vendored files against the committed manifest
+	@$(S)/gen-manifest.sh --check
+
+display: ## start the virtual X display (prints: export DISPLAY=:99)
+	@$(S)/display.sh start
+
+display-stop: ## stop every managed virtual display
+	@$(S)/display.sh stop --all
+
+display-status: ## list running virtual displays
+	@$(S)/display.sh status
+
+screenshot: ## capture the display to /tmp/arena-shot.png
+	@$(S)/screenshot.sh /tmp/arena-shot.png
+
+clean: ## remove build output and managed display state
+	@rm -rf "$${ARENA_BUILD_DIR:-/tmp/arena-build}" "$${ARENA_STATE_DIR:-/tmp/arena-libs}"
+	@printf 'cleaned build output and display state\n'

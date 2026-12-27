@@ -1,2 +1,13 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Text files: normalise to LF on checkout.
+* text=auto eol=lf
+
+# Vendored binaries: never transform, never show diffs.
+*.deb     binary
+*.tar.gz  binary
+*.tar.xz  binary
+*.tar.zst binary
+*.tgz     binary
+*.so*     binary
+
+# Generated manifests are data, keep them verbatim.
+manifest/SHA256SUMS  -text

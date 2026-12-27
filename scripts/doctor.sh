@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# Diagnose what this VM can and cannot do right now.
+#
+#   scripts/doctor.sh            # human report, exit 0 unless a core ability is missing
+#   scripts/doctor.sh --strict   # exit 1 if anything advertised is missing
+#   scripts/doctor.sh --json     # machine-readable capability map
+#
+# Read the bottom "Verdict" block first: it answers the only question that
+# matters - can I build and run things here, and what exactly is broken.
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+set +e
+
+STRICT=0
+JSON=0
+for arg in "$@"; do
+    case "$arg" in
+        --strict) STRICT=1 ;;
+        --json)   JSON=1 ;;
+        -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+        *) die "unknown argument: $arg" ;;
+    esac
+done
+
+declare -A CAP=()
+missing_core=0
+
+chip() { # chip <name> <value> <status: ok|warn|bad>
+    printf '  %-22s %-42s %s\n' "$1" "${2:--}" "$3"
+}
+
+# --- host -------------------------------------------------------------------
+if [ "$JSON" = "0" ]; then
+head1 "Host"
+printf '  %-22s %s\n' "distribution" "$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}")"
+printf '  %-22s %s\n' "kernel" "$(uname -r)"
+printf '  %-22s %s\n' "architecture" "$(uname -m)"
+printf '  %-22s %s\n' "cpu / memory" "$(nproc) vCPU, $(awk '/MemTotal/{printf "%.1f GiB", $2/1048576}' /proc/meminfo)"
+printf '  %-22s %s\n' "free on /" "$(df -h / | awk 'NR==2{print $4}')"
+printf '  %-22s %s\n' "user" "$(id -un) (uid $(id -u)), sudo: $(sudo -n true 2>/dev/null && echo yes || echo no)"
+printf '  %-22s %s\n' "prefix" "$ARENA_PREFIX"
+fi
+
+# --- toolchains -------------------------------------------------------------
+head1 "Compilers and build tools"
+for t in gcc g++ cpp make ld ar as nm objcopy strip git patch curl wget; do
+    if have "$t"; then chip "$t" "$(version_of "$t" --version)" "ok"; else chip "$t" "-" "MISSING"; fi
+done
+for t in clang clang++ cmake ninja pkg-config meson zig java javac go dotnet; do
+    if have "$t"; then
+        v="$t"; [ "$t" = "cmake" ] && v="$(cmake --version | head -n1)"
+        [ "$t" = "ninja" ] && v="$(ninja --version)"
+        [ "$t" = "pkg-config" ] && v="$(pkg-config --version)"
+        [ "$t" = "meson" ] && v="$(meson --version 2>/dev/null)"
+        [ "$t" = "zig" ] && v="$(zig version 2>/dev/null)"
+        chip "$t" "$v" "ok"
+    else
+        chip "$t" "-" "MISSING"
+    fi
+done
+have gcc && have make && CAP[build_c]=ok || CAP[build_c]=no
+have g++ && CAP[build_cpp]=ok || CAP[build_cpp]=no
+have cmake && CAP[build_cmake]=ok || CAP[build_cmake]=no
+
+# --- languages --------------------------------------------------------------
+head1 "Language runtimes"
+have python3 && chip python3 "$(python3 -V 2>&1)" "ok" || { chip python3 "-" "MISSING"; CAP[python]=no; }
+if have pip3; then chip pip "$(pip3 --version 2>/dev/null | awk '{print $2}') registry=$(pip3 config get global.index-url 2>/dev/null || echo pypi)" "ok"; fi
+have node && chip node "$(node -v)" "ok" || chip node "-" "MISSING"
+have npm  && chip npm "$(npm -v 2>/dev/null)" "ok"
+have perl && chip perl "$(perl -e 'print $^V')" "ok"
+
+if have rustc; then
+    rst="$(rustc --version 2>/dev/null)"
+    std="$(find "$ARENA_PREFIX/rustc/lib/rustlib" /usr/lib/rustlib -name 'libstd-*.rlib' -print -quit 2>/dev/null)"
+    if [ -n "$std" ]; then
+        chip rustc "$rst" "ok"; CAP[build_rust]=ok
+    else
+        chip rustc "$rst" "NO STD (E0463)"; CAP[build_rust]=partial
+    fi
+    have cargo && chip cargo "$(cargo --version 2>/dev/null)" "ok" || chip cargo "-" "MISSING"
+else
+    chip rustc "-" "MISSING"; CAP[build_rust]=no
+fi
+
+for t in go javac java dotnet ruby php lua zig ghc ocaml swiftc kotlinc; do
+    if have "$t"; then chip "$t" "$($t --version 2>&1 | head -n1)" "ok"; else chip "$t" "-" "MISSING"; fi
+done
+
+# --- virtual display --------------------------------------------------------
+head1 "Virtual display and GUI stack"
+if have Xvfb; then
+    un="$(unresolved_libs "$(command -v Xvfb)")"
+    if [ -z "$un" ]; then
+        chip Xvfb "$(Xvfb -help 2>&1 | head -n1)" "ok"; CAP[display]=ok
+    elif grep -qx 'libGL.so.1' <<<"$un" && [ -f "$ARENA_PREFIX/gl-stub/libGL.so.1" ]; then
+        chip Xvfb "$(command -v Xvfb)" "runnable only with GL stub"; CAP[display]=partial
+    elif grep -qx 'libGL.so.1' <<<"$un"; then
+        chip Xvfb "$(command -v Xvfb)" "cannot start (libGL.so.1 missing)"; CAP[display]=partial
+    else
+        chip Xvfb "$(command -v Xvfb)" "cannot start: $(echo "$un" | tr '\n' ' ')"; CAP[display]=no
+    fi
+else
+    chip Xvfb "-" "MISSING"; CAP[display]=no
+fi
+for t in xvfb-run xauth xdpyinfo xwininfo xprop import convert identify fc-list; do
+    if have "$t"; then chip "$t" "$(command -v "$t")" "ok"; else chip "$t" "-" "MISSING"; fi
+done
+for lib in libX11.so.6 libxcb.so.1 libXext.so.6 libXrender.so.1 libXft.so.2 libXaw.so.7 \
+           libGL.so.1 libEGL.so.1 libGLX.so.0 libxkbcommon.so.0 libfreetype.so.6 libfontconfig.so.1; do
+    if lib_present "$lib"; then chip "$lib" "" "ok"; else chip "$lib" "" "MISSING"; fi
+done
+have import && CAP[screenshots]=ok || CAP[screenshots]=no
+
+# --- debug / test -----------------------------------------------------------
+head1 "Debugging and testing"
+for t in gdb lldb strace ltrace valgrind perf addr2line readelf objdump ldd file \
+         make patch diff python3 pytest fzf jq tree ripgrep; do
+    if have "$t"; then chip "$t" "$(command -v "$t")" "ok"; else chip "$t" "-" "MISSING"; fi
+done
+have gdb && CAP[debugger]=ok || CAP[debugger]=no
+
+# --- vendored set -----------------------------------------------------------
+head1 "Vendored package set"
+if [ -f "$REPO_ROOT/tools/vendor-audit.py" ]; then
+    AJ="$(audit_json)"
+    if [ -n "$AJ" ]; then
+        printf '%s' "$AJ" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+fmt = "  %-22s %-42s %s"
+print(fmt % ("vendored packages", d["vendor_total"], "ok"))
+print(fmt % ("distinct versions", d["selected"], "ok"))
+print(fmt % ("installable now", len(d["installable"]), "ok"))
+blocked = len(d.get("blocked") or [])
+print(fmt % ("blocked by deps", blocked, "ok" if blocked == 0 else "warn"))
+missing = d.get("missing_names") or []
+if missing:
+    print(fmt % ("missing from VM", len(missing), "warn"))
+    print("      " + " ".join(missing))
+drift = d.get("version_drift") or {}
+if drift:
+    print(fmt % ("version drift", len(drift), "warn"))
+    for name, info in sorted(drift.items()):
+        print("      %s: have %s" % (name, info["installed"]))
+'
+    else
+        warn "could not run the vendor audit"
+    fi
+else
+    warn "tools/vendor-audit.py not found"
+fi
+
+# --- network ----------------------------------------------------------------
+head1 "Network reachability (agent mode)"
+probe() {
+    local url="$1" code
+    code="$(curl -sI -o /dev/null -m 8 -w '%{http_code}' "$url" 2>/dev/null)"
+    case "$code" in 2*|3*|403) return 0 ;; *) return 1 ;; esac
+}
+for entry in "pypi:https://pypi.org/simple/" "npm:https://registry.npmjs.org/" \
+             "github:https://github.com/" "crates.io:https://static.crates.io/" \
+             "golang proxy:https://proxy.golang.org/" "rustup:https://sh.rustup.rs/" \
+             "debian apt:http://deb.debian.org/debian/"; do
+    name="${entry%%:*}"; url="${entry#*:}"
+    if probe "$url"; then chip "$name" "$url" "reachable"; else chip "$name" "$url" "BLOCKED"; fi
+done
+
+# --- verdict ----------------------------------------------------------------
+head1 "Verdict"
+verdict() { # verdict <name> <state: ok|partial|no> <hint>
+    local name="$1" state="$2" hint="${3:-}"
+    case "$state" in
+        ok)      printf '  %-26s %-9s %s\n' "$name" "YES" "$hint" ;;
+        partial) printf '  %-26s %-9s %s\n' "$name" "PARTIAL" "$hint" ;;
+        *)       printf '  %-26s %-9s %s\n' "$name" "NO" "$hint"; missing_core=$((missing_core+1)) ;;
+    esac
+}
+
+verdict "compile C"           "${CAP[build_c]:-no}"
+verdict "compile C++"         "${CAP[build_cpp]:-no}"
+verdict "CMake projects"      "${CAP[build_cmake]:-no}" "$([ "${CAP[build_cmake]:-no}" = no ] && echo 'run scripts/install-toolchains.sh')"
+verdict "compile Rust"        "${CAP[build_rust]:-no}"  "$([ "${CAP[build_rust]:-no}" = partial ] && echo 'libstd missing: only no_std works')"
+verdict "run Python"          "$(have python3 && echo ok || echo no)"
+verdict "run Node.js"         "$(have node && echo ok || echo no)"
+verdict "virtual X display"   "${CAP[display]:-no}" "$([ "${CAP[display]:-no}" = partial ] && echo '2D only; OpenGL unavailable')"
+verdict "screenshots"         "${CAP[screenshots]:-no}"
+verdict "debug with gdb"      "${CAP[debugger]:-no}"
+
+cat >&2 <<EOF
+
+${C_DIM}Legend: YES = usable now, PARTIAL = usable with caveats, NO = blocked.
+Re-run after changes:  scripts/doctor.sh
+Provision or repair:   scripts/bootstrap.sh${C_RESET}
+EOF
+
+if [ "$JSON" = "1" ]; then
+    python3 - <<PY
+import json
+print(json.dumps({
+    "prefix": "$ARENA_PREFIX",
+    "capabilities": {"build_c": "${CAP[build_c]:-no}", "build_cpp": "${CAP[build_cpp]:-no}",
+                     "build_cmake": "${CAP[build_cmake]:-no}", "build_rust": "${CAP[build_rust]:-no}",
+                     "display": "${CAP[display]:-no}", "screenshots": "${CAP[screenshots]:-no}",
+                     "debugger": "${CAP[debugger]:-no}"},
+}, indent=2))
+PY
+fi
+
+[ "$STRICT" = "1" ] && [ "$missing_core" -gt 0 ] && exit 1
+exit 0

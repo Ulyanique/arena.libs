@@ -1,0 +1,104 @@
+# Architecture
+
+## The constraint drives the design
+
+```
+        ┌─────────────────────────── arena.ai VM (Debian 12, amd64) ───────────────────────────┐
+        │                                                                                      │
+ egress │  pypi ✓   npm ✓   github ✓            deb.debian.org ✗   crates.io ✗   go ✗        │
+        │                                                                                      │
+        │   base image:  gcc · g++ · make · python3 · node · perl · git · imagemagick          │
+        │                 ^ nothing else. no cmake, no X headers, no Xvfb, no gdb              │
+        └──────────────────────────────────────────────────────────────────────────────────────┘
+                                          ▲
+                                          │  git clone (allowed)
+                                          │
+        ┌─────────────────────────────────┴────────────────────────────────────────────────────┐
+        │ arena.libs                                                                           │
+        │   vendor/deb/**        → replaces `apt-get install` (85 packages, dependency-ordered) │
+        │   vendor/toolchains/** → replaces `apt-get install cmake` / rustup / pdfium builds    │
+        │   manifest/**          → proves what you have (sha256, inventory, known gaps)         │
+        │   scripts/**           → provisioning, diagnostics, display, verify                   │
+        │   tools/vendor-audit.py→ resolves deps offline, says what is missing                  │
+        └──────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+Nothing in `scripts/` may touch the network. The one script that does,
+`fetch-vendor.sh`, is meant to run on a developer machine and writes into
+`vendor/` so the restriction never applies to it.
+
+## Component map
+
+| Layer | Files | Responsibility |
+|-------|-------|----------------|
+| Vendored payload | `vendor/deb/bookworm/amd64/*.deb`, `vendor/toolchains/*` | the bits that the VM cannot download |
+| Integrity | `manifest/SHA256SUMS`, `packages.tsv`, `toolchains.tsv` | reproducibility, drift detection |
+| Dependency logic | `tools/vendor-audit.py` | offline resolver: installable set, install order, missing packages, version drift, duplicate files |
+| Provisioning | `scripts/bootstrap.sh` → `install-debs.sh`, `install-toolchains.sh` | turn a fresh VM into a build machine |
+| Environment | `scripts/env.sh`, `/etc/profile.d/arena-libs.sh` | make toolchains visible in non-login shells |
+| Runtime | `scripts/display.sh`, `run-in-display.sh`, `screenshot.sh`, `xvfb-gl-stub.sh` | virtual display lifecycle |
+| Truth | `scripts/doctor.sh`, `verify.sh` | what works, proven by building and rendering |
+
+## Provisioning flow
+
+```
+bootstrap.sh
+ ├─ require_debian / require_x86_64          # refuse to pretend on the wrong host
+ ├─ gen-manifest.sh --check (optional)       # sha256 of every vendored byte
+ ├─ install-debs.sh
+ │   ├─ vendor-audit.py --json               # → install_order[], blocked[], missing[]
+ │   ├─ dpkg -i <ordered files>              # graceful: + --force-depends on the blocked tail
+ │   ├─ dpkg --configure -a                  # pick up anything left unconfigured
+ │   ├─ alias pkg-config → pkgconf           # gap in the base image
+ │   └─ post-flight: libraries + Xvfb runnable?
+ ├─ install-toolchains.sh
+ │   ├─ cmake  → /opt/arena/libs/cmake/bin/{cmake,ctest,cpack} → /usr/local/bin
+ │   ├─ rustc  → /opt/arena/libs/rustc (rust-installer)        → /usr/local/bin
+ │   ├─ rust:  detect libstd, warn if absent
+ │   └─ pdfium → /opt/arena/libs/pdfium + /etc/ld.so.conf.d/arena-libs-pdfium.conf
+ ├─ write /etc/profile.d/arena-libs.sh + /opt/arena/libs/env.sh
+ └─ doctor.sh                                 # report, never fail the bootstrap
+```
+
+`install-debs.sh` is the only place that touches the system package database, and
+it always goes through the auditor's ordering so that `dpkg` never has to guess.
+
+## Filesystem contract
+
+| Path | Contents | Writable by |
+|------|----------|-------------|
+| `/opt/arena/libs` (`$ARENA_PREFIX`) | toolchains, pdfium, `gl-stub/`, `env.sh` | root |
+| `/usr/local/bin` (`$ARENA_BIN_LINK_DIR`) | symlinks: `cmake`, `ctest`, `cpack`, `rustc`, `rustdoc`, `pkg-config` | root |
+| `/tmp/arena-libs` (`$ARENA_STATE_DIR`) | display pid files, Xauthority, dpkg log | user |
+| `/tmp/arena-build` (`$ARENA_BUILD_DIR`) | `verify.sh` build tree | user |
+
+Every path is overridable by environment variable, so an unprivileged user can do
+`ARENA_PREFIX=$HOME/.arena ARENA_BIN_LINK_DIR=$HOME/.local/bin ARENA_STATE_DIR=/tmp/x ./scripts/bootstrap.sh`
+and get a user-local install (dpkg aside).
+
+## Why a python dependency resolver instead of `apt`
+
+`apt-get -f install` needs an index and a mirror. `dpkg -i *.deb` gives no
+pre-flight information at all: it will happily unpack 85 packages, fail to
+configure 18 of them, and leave you reading `/var/log/dpkg.log` to find out why
+builds fail later. `tools/vendor-audit.py` answers the same questions locally in
+300 ms, understands `Provides`, version operators, architecture qualifiers and
+alternatives (`a | b`), and prints the fix instead of an error code.
+
+## Verify flow
+
+```
+verify.sh
+ ├─ gcc        → examples/c/hello.c            → run
+ ├─ g++        → examples/cpp/hello.cpp        → run
+ ├─ cmake      → examples/cmake                → configure, build, ctest
+ ├─ python3    → examples/python/hello.py      → run
+ ├─ node       → examples/node/hello.mjs       → run
+ ├─ X11        → examples/x11/window.c         → run on Xvfb + screenshot + colour check
+ ├─ pdfium     → examples/pdfium/pdf_pages.c   → open a generated PDF
+ ├─ rustc      → examples/rust/hello.rs        → PASS or SKIP (E0463 = no libstd)
+ └─ display    → display.sh start/stop
+```
+
+A check that cannot run prints `SKIP` with the reason and the remediation command
+— never a false `PASS`. Exit code is non-zero only for real failures.
