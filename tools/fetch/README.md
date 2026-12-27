@@ -44,6 +44,7 @@ and build `dist\arena-libs-bundle-<stamp>.zip`. Progress is printed as
 | `-DryRun` | resolve and print the plan, download nothing |
 | `-SkipDebs` / `-SkipRust` / `-SkipBundle` / `-SkipVerify` | turn steps off |
 | `-OutDir D:\drop` | put the bundle somewhere else |
+| `-SplitMb 95` | also cut the bundle into parts under 100 MB (default; `0` = one archive) |
 | `-PythonExe "C:\...\python.exe"` | use a specific interpreter when auto-detection fails |
 | `-CheckPython` | print how Python was located (or why not), download nothing |
 
@@ -119,8 +120,44 @@ sudo scripts/gen-manifest.sh    # records checksums of the newly fetched .deb fi
 `README*` and `AGENTS.md` (everything `verify.sh` needs) and writes a `.sha256`
 next to the archive. Generated directories — `examples/rust-offline/vendor`,
 `target`, `.cargo`, `__pycache__` — are skipped, and the executable bit of
-`scripts/*.sh` is preserved so the tree still runs after `unzip`. Upload it with whatever you normally use (the
-arena.ai file panel, `scp`, a GitHub release asset, a gist…).
+`scripts/*.sh` is preserved so the tree still runs after `unzip`. Carry it over
+with the arena.ai file panel, `scp`, or a repository the VM can `git clone` —
+**not as a GitHub release asset**: `release-assets.githubusercontent.com` is
+blocked on the VM, so `gh release download` fails there even if the upload
+succeeded.
+
+### Git as the transport: the 100 MB per-file limit
+
+GitHub rejects any file over **100 MB**, and a real bundle is 500–600 MB (191
+`.deb`, 282 MB of Rust wheels). `--split` therefore cuts the archive into
+fixed-size parts next to it and writes `<name>.parts.json` with the size and
+sha256 of every part plus the sha256 of the whole:
+
+```powershell
+py -3 tools\fetch\fetch_deps.py bundle --split 95
+#   arena-libs-bundle-<stamp>.zip.part-000   95.0 MiB
+#   arena-libs-bundle-<stamp>.zip.part-001   95.0 MiB
+#   arena-libs-bundle-<stamp>.zip.part-002   46.2 MiB
+#   arena-libs-bundle-<stamp>.zip.parts.json
+```
+
+On the VM, either with the fetcher (verifies each part, then the whole):
+
+```bash
+python3 tools/fetch/fetch_deps.py join arena-libs-bundle-<stamp>.zip.parts.json --out /tmp/bundle.zip
+unzip /tmp/bundle.zip -d ~/arena.libs
+```
+
+or with plain tools — the lexicographic order of `part-000`, `part-001`, … is
+the correct order:
+
+```bash
+cat arena-libs-bundle-<stamp>.zip.part-* > /tmp/bundle.zip
+sha256sum /tmp/bundle.zip        # compare with <name>.zip.sha256
+```
+
+`dist/` is gitignored, so committing the parts needs `git add -f`, and they
+belong on a throwaway branch: 600 MB in history stays 600 MB forever.
 
 > Keep the checkout short: `C:\src\arena.libs`, not
 > `C:\Users\Your.Name\Documents\Projects\…`. Windows still hits `MAX_PATH` when
@@ -142,8 +179,9 @@ arena.ai file panel, `scp`, a GitHub release asset, a gist…).
 | `crates --lock Cargo.lock` | Parses `Cargo.lock`, downloads every `.crate` into `vendor/crates/`, verifies SHA-256 against the lockfile. Sources: `crates.io` when reachable, `Ulyanique/arena.crates` otherwise. |
 | `github --repo owner/name --pattern '*.zip'` | Downloads release assets (useful for prebuilt binaries). Note: release assets are **blocked on the VM**, so this is a Windows-only capability. |
 | `verify` | Re-checks every file recorded in `manifest/sources.json` against its SHA-256. |
-| `bundle` | Packs everything for the trip to the VM. |
-| `selftest` | 16 self-checks of the resolver, the index loader and the parsers. Run it after editing the script. |
+| `bundle [--split 95]` | Packs everything for the trip to the VM; `--split` also cuts it into committable parts. |
+| `join <*.parts.json>` | Reassembles a split bundle, verifying every checksum. |
+| `selftest` | 20 self-checks of the resolver, the index loader, the parser and the split/join round trip. Run it after editing the script. |
 
 Common flags: `--dry-run` (resolve and print, download nothing), `--jobs N`
 (default 4), `--out DIR`, `--index-file PATH` (use a local `Packages` file

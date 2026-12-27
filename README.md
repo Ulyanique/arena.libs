@@ -331,7 +331,18 @@ powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
 
 It checks the host, downloads the essential `.deb` profiles and the Rust
 toolchain, verifies every checksum and leaves `dist\arena-libs-bundle-<stamp>.zip`
-to carry over. The steps it wraps are listed below.
+to carry over — split into `-SplitMb 95` parts by default, because GitHub
+refuses files over 100 MB and a real bundle is 500–600 MB:
+
+```powershell
+# parts: ...zip.part-000 / part-001 / … + ...zip.parts.json
+git add -f dist\arena-libs-bundle-*.zip.part-* dist\arena-libs-bundle-*.zip.parts.json
+# on the VM:
+python3 tools/fetch/fetch_deps.py join arena-libs-bundle-*.zip.parts.json --out /tmp/bundle.zip
+unzip /tmp/bundle.zip -d ~/arena.libs
+```
+
+The steps it wraps are listed below.
 
 ### 5.2 From Windows (manual, step by step)
 

@@ -255,7 +255,19 @@ powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
 
 Скрипт проверяет хост, скачивает основные профили `.deb` и тулчейн Rust,
 сверяет контрольные суммы и оставляет `dist\arena-libs-bundle-<stamp>.zip`
-для переноса. Ручные шаги, которые он выполняет, — ниже.
+для переноса — по умолчанию **нарезанный на части по 95 МБ** (`-SplitMb 95`),
+потому что GitHub не принимает файлы больше 100 МБ, а реальный бандл — это
+500–600 МБ:
+
+```powershell
+# части: ...zip.part-000 / part-001 / … + ...zip.parts.json
+git add -f dist\arena-libs-bundle-*.zip.part-* dist\arena-libs-bundle-*.zip.parts.json
+# на VM:
+python3 tools/fetch/fetch_deps.py join arena-libs-bundle-*.zip.parts.json --out /tmp/bundle.zip
+unzip /tmp/bundle.zip -d ~/arena.libs
+```
+
+Ручные шаги, которые он выполняет, — ниже.
 
 ### 5.2 С Windows (вручную, по шагам)
 

@@ -176,8 +176,10 @@ Not properties of the machine, but they bound what an agent can do on it:
 - a server is only reachable by the user through the preview proxy, and only if
   it binds `0.0.0.0`; the user's browser is not the VM, so page code must use
   relative URLs rather than `http://localhost:3000`;
-- commit/bundle sizes are capped in practice (a bundle is ~236 MB; keep large
-  binaries out of Git entirely).
+- transport caps: **GitHub rejects any file over 100 MB**, and a bundle with the
+  Rust wheels plus the extra `.deb` set is 500–600 MB, so it travels as
+  `--split 95` parts that are joined on the VM; a release asset is useless in
+  this direction anyway (§2.7).
 
 ### 2.8 No audio, no camera, no real display
 

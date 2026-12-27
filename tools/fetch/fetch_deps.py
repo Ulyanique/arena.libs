@@ -1076,6 +1076,108 @@ def cmd_url(args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------
+# bundle transport: split into parts, reassemble on the other side
+# ---------------------------------------------------------------------------
+GITHUB_FILE_LIMIT = 100 * 1024 * 1024       # nothing bigger can be committed
+
+
+def split_archive(path: Path, part_bytes: int) -> tuple[list[dict], Path]:
+    """Cut `path` into <= part_bytes files next to it; return (parts, manifest)."""
+    entries: list[dict] = []
+    sha = hashlib.sha256()
+    with path.open("rb") as fh:
+        index = 0
+        while True:
+            chunk = fh.read(part_bytes)
+            if not chunk:
+                break
+            sha.update(chunk)
+            part = path.with_name(f"{path.name}.part-{index:03d}")
+            part.write_bytes(chunk)
+            entries.append({"name": part.name, "size": len(chunk),
+                            "sha256": hashlib.sha256(chunk).hexdigest()})
+            index += 1
+    manifest = {
+        "archive": path.name,
+        "size": path.stat().st_size,
+        "sha256": sha.hexdigest(),
+        "part_bytes": part_bytes,
+        "parts": entries,
+    }
+    manifest_path = path.with_name(path.name + ".parts.json")
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return entries, manifest_path
+
+
+def load_parts_manifest(path: Path) -> tuple[Path, dict]:
+    """Accept the *.parts.json itself, its directory, or the archive name."""
+    if path.is_dir():
+        found = sorted(path.glob("*.parts.json"))
+        if not found:
+            raise RuntimeError(f"no *.parts.json inside {path}")
+        path = found[0]
+    elif not path.exists():
+        guess = Path(str(path) + ".parts.json")
+        if guess.exists():
+            path = guess
+        else:
+            raise RuntimeError(f"manifest not found: {path}")
+    return path, json.loads(path.read_text(encoding="utf-8"))
+
+
+def join_parts(manifest_path: Path, out: Path, verify: bool = True) -> Path:
+    path, data = load_parts_manifest(manifest_path)
+    parts = data.get("parts") or []
+    if not parts:
+        raise RuntimeError(f"{path} lists no parts")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sha = hashlib.sha256()
+    written = 0
+    with out.open("wb") as dst:
+        for entry in parts:
+            part = path.parent / entry["name"]
+            if not part.exists():
+                raise RuntimeError(f"missing part: {part}")
+            payload = part.read_bytes()
+            if verify and hashlib.sha256(payload).hexdigest() != entry["sha256"]:
+                raise RuntimeError(f"checksum mismatch in {part.name}")
+            dst.write(payload)
+            sha.update(payload)
+            written += len(payload)
+    if verify:
+        if written != data.get("size"):
+            raise RuntimeError(f"size mismatch: {written} != {data.get('size')}")
+        if sha.hexdigest() != data.get("sha256"):
+            raise RuntimeError("reassembled archive does not match the recorded sha256")
+    return out
+
+
+def cmd_join(args) -> int:
+    manifest = Path(args.manifest)
+    try:
+        path, data = load_parts_manifest(manifest)
+    except RuntimeError as exc:
+        Color.err(str(exc))
+        return 1
+    out = Path(args.out) if args.out else path.with_name(data["archive"])
+    Color.head("Reassembling bundle")
+    print(f"  parts    : {len(data.get('parts', []))} next to {path.name}")
+    print(f"  archive  : {data.get('archive')}  {human(data.get('size', 0))}")
+    try:
+        join_parts(path, out, verify=args.verify)
+    except RuntimeError as exc:
+        Color.err(str(exc))
+        return 1
+    Color.ok(f"{out}  {human(out.stat().st_size)}")
+    print(f"  sha256 : {sha256_file(out)}")
+    print()
+    print("  On the VM:")
+    print(f"    unzip {out.name} -d ~/arena.libs")
+    print("    cd ~/arena.libs && sudo scripts/bootstrap.sh && scripts/verify.sh")
+    return 0
+
+
 def cmd_bundle(args) -> int:
     out_dir = Path(args.out) if args.out else REPO_ROOT / "dist"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1142,6 +1244,33 @@ def cmd_bundle(args) -> int:
     Color.ok(f"{target}  {human(target.stat().st_size)}")
     print(f"  sha256 : {digest}")
     print()
+
+    split_mb = float(getattr(args, "split", 0) or 0)
+    parts: list[dict] = []
+    manifest_path = None
+    if split_mb > 0 and target.stat().st_size > int(split_mb * 1024 * 1024):
+        parts, manifest_path = split_archive(target, int(split_mb * 1024 * 1024))
+        Color.ok(f"split into {len(parts)} parts of <= {split_mb:g} MiB "
+                 f"({manifest_path.name})")
+        for entry in parts:
+            print(f"    {entry['name']:<58} {human(entry['size'])}")
+        print()
+        print("  Transport by git works now: every part is under GitHub's 100 MB")
+        print("  per-file limit. Commit the parts and the .parts.json:")
+        print(f"    git add -f {target.name}.part-* {manifest_path.name}   # dist/ is gitignored")
+        print("  then on the VM:")
+        print(f"    git clone <repo> /tmp/transfer && cd /tmp/transfer")
+        print(f"    python3 tools/fetch/fetch_deps.py join {manifest_path.name} --out /tmp/bundle.zip")
+        print(f"    # parts only? cat {target.name}.part-* > /tmp/bundle.zip")
+        print()
+        print(f"  The whole archive is still here ({target.name}) for a direct upload.")
+        print()
+    elif target.stat().st_size > GITHUB_FILE_LIMIT:
+        Color.warn(f"this archive is {human(target.stat().st_size)} - larger than GitHub's "
+                   f"100 MB per-file limit")
+        Color.info("re-run with --split 95 to get committable parts "
+                   "(or use the file panel / scp)")
+        print()
     print("  Carry it to the VM - any of these works:")
     print("    * upload it in the arena.ai chat/file panel (it lands in the workspace)")
     print("    * scp/sftp it from this machine")
@@ -1151,8 +1280,12 @@ def cmd_bundle(args) -> int:
     print("  upload itself succeeds.")
     print()
     print("  On the VM:")
-    print(f"    unzip {target.name} -d ~/arena.libs")
-    print(f"    # no unzip? python3 -m zipfile -e {target.name} ~/arena.libs")
+    if parts and manifest_path is not None:
+        print(f"    python3 tools/fetch/fetch_deps.py join {manifest_path.name} --out /tmp/bundle.zip")
+        print(f"    unzip /tmp/bundle.zip -d ~/arena.libs")
+    else:
+        print(f"    unzip {target.name} -d ~/arena.libs")
+        print(f"    # no unzip? python3 -m zipfile -e {target.name} ~/arena.libs")
     print("    cd ~/arena.libs")
     print("    sudo ./scripts/bootstrap.sh")
     print("    ./scripts/verify.sh")
@@ -1365,6 +1498,27 @@ def cmd_selftest(args) -> int:
           any("/contrib/" in u for u in seen_urls) and any("/main/" in u for u in seen_urls))
     check("load_mirror parses the downloaded index", "zzz" in mirror_index.by_name)
 
+    # split/join round trip: this is how a >100 MB bundle reaches the VM by git.
+    import tempfile as _tempfile
+    with _tempfile.TemporaryDirectory() as tmp:
+        blob = bytes((i * 37) % 251 for i in range(5000))
+        whole = Path(tmp) / "example.zip"
+        whole.write_bytes(blob)
+        entries, manifest_path = split_archive(whole, 1024)
+        check("split produces ceil(size/part) parts", len(entries) == 5)
+        check("split writes a per-part sha256",
+              all(len(e["sha256"]) == 64 for e in entries))
+        rebuilt = Path(tmp) / "rebuilt.zip"
+        join_parts(manifest_path, rebuilt)
+        check("join restores the original bytes", rebuilt.read_bytes() == blob)
+        try:
+            bad = Path(tmp) / entries[0]["name"]
+            bad.write_bytes(b"x" * 1024)
+            join_parts(manifest_path, Path(tmp) / "bad.zip")
+            check("join rejects a corrupted part", False)
+        except RuntimeError:
+            check("join rejects a corrupted part", True)
+
     failed = [name for name, ok in checks if not ok]
     print()
     if failed:
@@ -1409,6 +1563,8 @@ def main(argv: list[str] | None = None) -> int:
               py -3 tools\\fetch\\fetch_deps.py rust --version 1.97.0
               py -3 tools\\fetch\\fetch_deps.py crates --lock C:\\work\\app\\Cargo.lock
               py -3 tools\\fetch\\fetch_deps.py bundle
+              py -3 tools\\fetch\\fetch_deps.py bundle --split 95
+              py -3 tools\\fetch\\fetch_deps.py join dist\\*.parts.json --out C:\\tmp\\bundle.zip
             """),
     )
     sub = parser.add_subparsers(dest="command", required=False)
@@ -1472,9 +1628,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--kind", default="manual", help="provenance label")
     p.set_defaults(func=cmd_url)
 
-    p = sub.add_parser("bundle", help="zip vendor/ for upload to the VM")
+    p = sub.add_parser("bundle", help="zip vendor/ for transport to the VM")
     p.add_argument("--out", default="")
+    p.add_argument("--split", type=float, default=0.0, metavar="MIB",
+                   help="also split into parts of at most MIB (GitHub rejects "
+                        "files over 100 MB, so 95 is a safe value)")
     p.set_defaults(func=cmd_bundle)
+
+    p = sub.add_parser("join", help="reassemble a bundle split with --split")
+    p.add_argument("manifest", help="*.parts.json, its directory, or the archive name")
+    p.add_argument("--out", default="", help="where to write the archive")
+    p.add_argument("--no-verify", dest="verify", action="store_false", default=True,
+                   help="skip per-part and whole-archive checksum checks")
+    p.set_defaults(func=cmd_join)
 
     p = sub.add_parser("verify", help="re-check checksums of fetched artifacts")
     p.add_argument("--lock", default="")

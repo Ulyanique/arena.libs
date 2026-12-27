@@ -59,6 +59,11 @@
 .PARAMETER CheckPython
     Only report how Python was located (or why it was not), then exit.
 
+.PARAMETER SplitMb
+    Also cut the bundle into parts of at most this many MiB (default 95), so
+    every file stays under GitHub's 100 MB per-file limit and can be committed.
+    Pass 0 to keep a single archive.
+
 .PARAMETER OutDir
     Where to put the bundle (default: <repo>\dist).
 
@@ -89,7 +94,8 @@ param(
     [string]$LockFile,
     [string]$OutDir,
     [string]$PythonExe,
-    [switch]$CheckPython
+    [switch]$CheckPython,
+    [int]$SplitMb = 95
 )
 
 $ErrorActionPreference = 'Stop'
@@ -485,11 +491,10 @@ try {
     $bundlePath = $null
     if (-not $SkipBundle -and -not $DryRun) {
         Write-Step 'Bundle for the VM'
-        if ($OutDir) {
-            Invoke-Fetch -Arguments @('bundle', '--out', $OutDir) -Label 'bundle'
-        } else {
-            Invoke-Fetch -Arguments @('bundle') -Label 'bundle'
-        }
+        $bundleArgs = @('bundle')
+        if ($OutDir) { $bundleArgs += @('--out', $OutDir) }
+        if ($SplitMb -gt 0) { $bundleArgs += @('--split', [string]$SplitMb) }
+        Invoke-Fetch -Arguments $bundleArgs -Label 'bundle' 
         $bundlePath = Get-ChildItem -Path $distDir -Filter 'arena-libs-bundle-*.zip' -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
@@ -505,13 +510,27 @@ try {
         if ($bundlePath) {
             $size = [math]::Round($bundlePath.Length / 1048576, 1)
             $hash = (Get-FileHash -Path $bundlePath.FullName -Algorithm SHA256).Hash.ToLower()
+            $parts = @(Get-ChildItem -Path $bundlePath.DirectoryName `
+                        -Filter ($bundlePath.Name + '.part-*') -ErrorAction SilentlyContinue |
+                        Sort-Object Name)
             Write-Host ""
             Write-Host ("  bundle : " + $bundlePath.FullName)
             Write-Host ("  size   : " + $size + " MB")
             Write-Host ("  sha256 : " + $hash)
+            if ($parts.Count -gt 0) {
+                $partMb = [math]::Round($parts[0].Length / 1048576, 1)
+                Write-Host ("  parts  : " + $parts.Count + " x <= " + $partMb + " MB (GitHub allows 100 MB per file)")
+            }
             Write-Host ""
             Write-Host "  Carry it to the VM, then:" -ForegroundColor Cyan
-            Write-Host ("    unzip " + $bundlePath.Name + " -d ~/arena.libs")
+            if ($parts.Count -gt 0) {
+                Write-Host "    python3 tools/fetch/fetch_deps.py join *.parts.json --out /tmp/bundle.zip"
+                Write-Host "    unzip /tmp/bundle.zip -d ~/arena.libs"
+                Write-Host "    # without python: cat *.part-* > bundle.zip"
+                Write-Host "    #   Windows side: cmd /c copy /b " + $bundlePath.Name + ".part-* bundle.zip"
+            } else {
+                Write-Host ("    unzip " + $bundlePath.Name + " -d ~/arena.libs")
+            }
             Write-Host "    cd ~/arena.libs"
             Write-Host "    sudo ./scripts/bootstrap.sh"
             Write-Host "    ./scripts/verify.sh                  # 18 checks"
@@ -520,6 +539,17 @@ try {
                 Write-Host "    sudo ./scripts/install-runtimes.sh --vendor   # Go, JDK, .NET, PHP, devtools"
             }
             Write-Host ""
+            if ($parts.Count -gt 0) {
+                Write-Host "  Every part is under GitHub's 100 MB per-file limit, so this works:"
+                Write-Host ("    git add -f dist\" + $bundlePath.Name + ".part-* dist\" + $bundlePath.Name + ".parts.json")
+                Write-Host "    git commit -m 'carry the bundle' ; git push        # dist/ is gitignored -> -f"
+                Write-Host "    # on the VM: git clone <repo> /tmp/t && python3 tools/fetch/fetch_deps.py join /tmp/t/*.parts.json"
+                Write-Host ""
+            } elseif ($size -ge 100) {
+                Write-Host "  WARNING: this file is over GitHub's 100 MB per-file limit." -ForegroundColor Yellow
+                Write-Host "  Re-run with -SplitMb 95 (or use the file panel / scp)." -ForegroundColor Yellow
+                Write-Host ""
+            }
             Write-Host "  No shared folder? Upload it in the arena.ai chat/file panel (the file lands"
             Write-Host "  in the workspace), or scp it. A GitHub release asset will NOT work: the VM"
             Write-Host "  cannot reach release-assets.githubusercontent.com."

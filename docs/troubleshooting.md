@@ -45,6 +45,7 @@ Every entry below was observed on a real arena.ai VM. Start with
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `fetch-all.ps1` → *no usable Python 3.8+ interpreter found* | no Python on PATH, or an app-execution alias (Microsoft Store stub) shadowing it | run `powershell -File tools\fetch\fetch-all.ps1 -CheckPython` to see each probe; then `winget install --id Python.Python.3.12 -e`, or pass `-PythonExe C:\path\python.exe` |
+| `git push` rejected: *File … is 571.00 MB; this exceeds GitHub's file size limit of 100.00 MB* | the bundle is a single archive | `bundle --split 95` (or `-SplitMb 95`), commit the parts, `join` them on the VM |
 | `doctor` reports every host BLOCKED | corporate proxy / offline laptop | set `HTTPS_PROXY`, or use `--index-file` with a `Packages` file carried on a USB stick |
 | `debs` resolves 0 packages from `--index-file` | the file has no blank line between stanzas (some tools concatenate them) | re-download the index, or let the fetcher's built-in tolerance handle it (it keeps one record per stanza) |
 | bundle unpacking fails on Windows with a path error | `MAX_PATH` (260 chars) | use a short checkout such as `C:\src\arena.libs` |
