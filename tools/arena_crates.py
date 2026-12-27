@@ -103,7 +103,7 @@ def fetch_all_codeload(out_dir: Path) -> int:
             parts = member.name.split("/")
             if len(parts) < 4 or parts[1] != "crates":
                 continue
-            name, filename = parts[2], parts[3]
+            filename = parts[3]
             out_dir.mkdir(parents=True, exist_ok=True)
             handle = tar.extractfile(member)
             if handle is None:

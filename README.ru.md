@@ -239,7 +239,24 @@ VM не может качать пакеты — ваша машина може�
 sudo scripts/provision-online.sh          # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
 ```
 
-### 5.1 С Windows (рекомендуется: сам считает замыкание зависимостей)
+### 5.1 С Windows (одна команда)
+
+На машине, где нет таких блокировок, как на VM:
+
+```powershell
+git clone https://github.com/Ulyanique/arena.libs
+cd arena.libs
+powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
+# -Everything   -> все профили .deb + Go, JDK, .NET, PHP, jq/rg/fzf/gh
+# -WithStacks   -> только эти рантаймы
+# -DryRun       -> показать план, ничего не качать
+```
+
+Скрипт проверяет хост, скачивает основные профили `.deb` и тулчейн Rust,
+сверяет контрольные суммы и оставляет `dist\arena-libs-bundle-<stamp>.zip`
+для переноса. Ручные шаги, которые он выполняет, — ниже.
+
+### 5.2 С Windows (вручную, по шагам)
 
 ```powershell
 py -3 tools\fetch\fetch_deps.py doctor                    # что доступно здесь
@@ -254,7 +271,7 @@ py -3 tools\fetch\fetch_deps.py bundle                    # -> dist/*.zip + .sha
 Полное руководство: [tools/fetch/README.md](tools/fetch/README.md). Версии — в
 [tools/fetch/spec.json](tools/fetch/spec.json): правится пин, а не код.
 
-### 5.2 С Linux-машины, у которой есть доступ к зеркалам
+### 5.3 С Linux-машины, у которой есть доступ к зеркалам
 
 ```bash
 ./scripts/fetch-vendor.sh --missing               # известные пробелы

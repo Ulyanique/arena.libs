@@ -39,8 +39,6 @@ import os
 import re
 import shutil
 import sys
-import tarfile
-import tempfile
 import textwrap
 import time
 import urllib.error
@@ -380,13 +378,19 @@ class DebIndex:
 
     def load_mirror(self, mirror: str, security: str, suite: str, arch: str,
                     components=("main",), quiet: bool = False) -> None:
-        sources = [
-            (f"{mirror}/dists/{suite}/{comp}/binary-{arch}/Packages.xz", f"{suite}/{comp}"),
-            (f"{mirror}/dists/{suite}-updates/{comp}/binary-{arch}/Packages.xz",
-             f"{suite}-updates/{comp}"),
-            (f"{security}/dists/{suite}-security/{comp}/binary-{arch}/Packages.xz",
-             f"{suite}-security/{comp}"),
-        ]
+        if isinstance(components, str):
+            components = (components,)
+        sources = []
+        for comp in components:
+            sources.append(
+                (f"{mirror}/dists/{suite}/{comp}/binary-{arch}/Packages.xz",
+                 f"{suite}/{comp}"))
+            sources.append(
+                (f"{mirror}/dists/{suite}-updates/{comp}/binary-{arch}/Packages.xz",
+                 f"{suite}-updates/{comp}"))
+            sources.append(
+                (f"{security}/dists/{suite}-security/{comp}/binary-{arch}/Packages.xz",
+                 f"{suite}-security/{comp}"))
         for url, label in sources:
             try:
                 raw = http_get(url)
@@ -1081,17 +1085,43 @@ def cmd_bundle(args) -> int:
     prune_sources()
     Color.head("Building bundle")
     files = []
-    for base in (VENDOR, MANIFEST, REPO_ROOT / "scripts", REPO_ROOT / "tools"):
+    # Everything `scripts/verify.sh` and `scripts/bootstrap.sh` touch must be in
+    # the archive, otherwise "unzip then verify" fails on a fresh VM.
+    generated = ("examples/rust-offline/vendor", "examples/rust-offline/target",
+                 "examples/rust-offline/.cargo", "dist")
+    for base in (VENDOR, MANIFEST, REPO_ROOT / "scripts", REPO_ROOT / "tools",
+                 REPO_ROOT / "examples", REPO_ROOT / "docs"):
         if not base.exists():
             continue
         for path in base.rglob("*"):
-            if path.is_file() and path.suffix not in (".pyc",):
-                files.append(path)
+            if not path.is_file() or path.suffix == ".pyc":
+                continue
+            if "__pycache__" in path.parts:
+                continue
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            if any(rel == d or rel.startswith(d + "/") for d in generated):
+                continue
+            files.append(path)
+    for name in ("README.md", "README.ru.md", "AGENTS.md", "Makefile", ".gitattributes"):
+        path = REPO_ROOT / name
+        if path.is_file():
+            files.append(path)
 
     Color.info(f"{len(files)} files, this takes a moment")
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for path in files:
-            zf.write(path, path.relative_to(REPO_ROOT).as_posix())
+            arc = path.relative_to(REPO_ROOT).as_posix()
+            # Files unpacked from .crate archives carry a 1970 mtime, and zip
+            # cannot store dates before 1980 - clamp, and keep the exec bit so
+            # scripts/*.sh stay runnable after unzip.
+            stat = path.stat()
+            when = max(stat.st_mtime, 315532800.0)          # 1980-01-01
+            info = zipfile.ZipInfo(arc, time.localtime(when)[:6])
+            info.compress_type = zipfile.ZIP_DEFLATED
+            mode = 0o755 if stat.st_mode & 0o111 else 0o644
+            info.external_attr = (0o100000 | mode) << 16
+            with open(path, "rb") as src, zf.open(info, "w") as dst:
+                shutil.copyfileobj(src, dst)
         zf.writestr("BUNDLE-INFO.txt", textwrap.dedent(f"""\
             arena.libs bundle
             created : {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
@@ -1290,6 +1320,35 @@ def cmd_selftest(args) -> int:
     # Unknown package -> reported, not silently dropped.
     selected, missing = index.resolve(["no-such-package"], BaseImage(), "amd64")
     check("unknown package reported as missing", not selected and missing)
+
+    # load_mirror must build one URL per component and parse what comes back.
+    # Regression guard: the f-strings once referenced an undefined 'comp', which
+    # made every `debs` run die with a NameError before touching the network.
+    import gzip as _gzip
+    seen_urls: list[str] = []
+
+    def _fake_get(url, *a, **k):
+        seen_urls.append(url)
+        body = _gzip.compress(
+            b"Package: zzz\nVersion: 1\nArchitecture: amd64\n"
+            b"Filename: pool/z/zzz/zzz_1_amd64.deb\nSize: 1\n\n", 9)
+        return body
+
+    real_get = http_get
+    globals()["http_get"] = _fake_get
+    try:
+        mirror_index = DebIndex()
+        mirror_index.load_mirror("https://m/debian", "https://m/debian-security",
+                                 "bookworm", "amd64",
+                                 components=("main", "contrib"), quiet=True)
+    finally:
+        globals()["http_get"] = real_get
+
+    check("load_mirror requests 3 URLs per component",
+          len(seen_urls) == 6 and all("/binary-amd64/" in u for u in seen_urls))
+    check("load_mirror covers every component",
+          any("/contrib/" in u for u in seen_urls) and any("/main/" in u for u in seen_urls))
+    check("load_mirror parses the downloaded index", "zzz" in mirror_index.by_name)
 
     failed = [name for name, ok in checks if not ok]
     print()

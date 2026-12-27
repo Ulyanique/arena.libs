@@ -36,7 +36,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import glob
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

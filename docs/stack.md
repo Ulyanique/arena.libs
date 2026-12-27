@@ -186,6 +186,15 @@ jshell                                  # REPL
 
 ## 4. Things that need a bundle (and how to get them)
 
+One command does all of the below and zips the result:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1 -Everything
+# -> dist\arena-libs-bundle-<stamp>.zip
+```
+
+The individual steps, if you want to pick and choose:
+
 ```powershell
 # on Windows, inside the repository checkout
 py -3 tools\fetch\fetch_deps.py stacks --all        # go, jdk, dotnet, php, devtools

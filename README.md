@@ -315,7 +315,24 @@ The VM cannot fetch packages; your machine can. Two ways to do it.
 sudo scripts/provision-online.sh          # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
 ```
 
-### 5.1 From Windows (recommended, handles dependency closures)
+### 5.1 From Windows (one command)
+
+On a machine that is not firewalled like the VM:
+
+```powershell
+git clone https://github.com/Ulyanique/arena.libs
+cd arena.libs
+powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
+# -Everything   -> every .deb profile + Go, JDK, .NET, PHP, jq/rg/fzf/gh
+# -WithStacks   -> just those runtimes
+# -DryRun       -> show the plan, download nothing
+```
+
+It checks the host, downloads the essential `.deb` profiles and the Rust
+toolchain, verifies every checksum and leaves `dist\arena-libs-bundle-<stamp>.zip`
+to carry over. The steps it wraps are listed below.
+
+### 5.2 From Windows (manual, step by step)
 
 ```powershell
 py -3 tools\fetch\fetch_deps.py doctor                    # what is reachable here?
@@ -332,7 +349,7 @@ Then unzip the bundle on the VM, `sudo scripts/bootstrap.sh`, `scripts/verify.sh
 Full guide: [tools/fetch/README.md](tools/fetch/README.md). Versions live in
 [tools/fetch/spec.json](tools/fetch/spec.json) — change the pin, re-run, done.
 
-### 5.2 From a Linux machine with mirror access
+### 5.3 From a Linux machine with mirror access
 
 ```bash
 ./scripts/fetch-vendor.sh --missing              # the known gaps

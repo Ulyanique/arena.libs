@@ -53,6 +53,21 @@ jobs:
           python3 tools/fetch/fetch_deps.py selftest
           python3 tools/fetch/fetch_deps.py profiles
 
+      - name: PowerShell parses the Windows fetcher
+        run: |
+          # pwsh is preinstalled on GitHub runners; this catches syntax errors
+          # in tools/fetch/fetch-all.ps1 without needing a Windows machine.
+          pwsh -NoProfile -Command '
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path "tools/fetch/fetch-all.ps1"), [ref]$null, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Host "PARSE ERROR: $($_.Extent.StartLineNumber): $($_.Message)" }
+              exit 1
+            }
+            Write-Host "fetch-all.ps1: parses cleanly"
+          '
+
       - name: spec.json is valid and documented
         run: |
           python3 - <<'PY'

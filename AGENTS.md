@@ -97,7 +97,13 @@ scripts/browser.sh pdf report.html --out /tmp/report.pdf
 ## 4. When something is missing
 
 ```powershell
-# On a Windows/macOS machine with normal internet access, inside a checkout:
+# On a Windows/macOS machine with normal internet access, inside a checkout.
+# One command does the whole sequence below (essentials + bundle):
+powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
+#   -Everything  -> every .deb profile plus Go, JDK, .NET, PHP, jq/rg/fzf/gh
+#   -WithStacks  -> only those runtimes        -DryRun -> plan only
+
+# Manual equivalent, step by step:
 py -3 tools\fetch\fetch_deps.py doctor                  # what is reachable here
 py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui  # Debian closures (GTK3, gdb, ...)
 py -3 tools\fetch\fetch_deps.py rust --source pypi

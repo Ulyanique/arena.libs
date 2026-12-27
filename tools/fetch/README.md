@@ -11,11 +11,47 @@ newer is enough (Windows: `py -3 --version`).
 ```
 tools/fetch/
 ├── fetch_deps.py   the fetcher (one file, ~1500 lines, stdlib only)
+├── fetch-all.ps1   one-shot wrapper: download everything, then bundle it
 ├── spec.json       every version pin and package profile - edit this, not the code
 └── README.md       this file
 ```
 
 ---
+
+## 0. One command (PowerShell)
+
+If you just want "everything the VM cannot download", run this and skip to
+section 2 for the carry-over:
+
+```powershell
+git clone https://github.com/Ulyanique/arena.libs
+cd arena.libs
+powershell -ExecutionPolicy Bypass -File tools\fetch\fetch-all.ps1
+```
+
+Defaults: check the host, download the four essential `.deb` profiles
+(`cpp-base`, `display`, `gl`, `pdf`), the Rust toolchain, verify every checksum,
+and build `dist\arena-libs-bundle-<stamp>.zip`. Progress is printed as
+`[3/6] ...`, and a transcript is kept in `dist\fetch-<stamp>.log`.
+
+| Flag | Effect |
+|---|---|
+| `-Everything` | every `.deb` profile (`full`, includes GTK3 and WebKit) **and** the blocked runtimes |
+| `-WithStacks` | also Go, JDK with `javac`, .NET, PHP, jq/rg/fzf/gh/yq |
+| `-Profile cpp-gui,debug` | pick `.deb` profiles yourself (`cpp-base`, `cpp-gui`, `tauri`, `display`, `gl`, `pdf`, `debug`, `full`) |
+| `-LockFile C:\src\app\Cargo.lock` | vendor that project's crates too |
+| `-RustVersion 1.97.0` | override the version pinned in `spec.json` |
+| `-DryRun` | resolve and print the plan, download nothing |
+| `-SkipDebs` / `-SkipRust` / `-SkipBundle` / `-SkipVerify` | turn steps off |
+| `-OutDir D:\drop` | put the bundle somewhere else |
+
+It needs nothing but **Windows PowerShell 5.1** (or PowerShell 7) and Python
+3.8+. If the execution policy blocks the file, the `-ExecutionPolicy Bypass`
+form above works; a permanent alternative is
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+Re-running is safe: finished files are skipped, and an interrupted download
+resumes with the same command. The manual equivalents are in section 1.
 
 ## 1. Quick start (PowerShell)
 
@@ -42,8 +78,11 @@ unzip arena-libs-bundle-*.zip -d ~/arena.libs
 cd ~/arena.libs && sudo scripts/bootstrap.sh && scripts/verify.sh
 ```
 
-`bundle` packs `vendor/`, `manifest/`, `scripts/` and `tools/` and writes a
-`.sha256` next to the archive. Upload it with whatever you normally use (the
+`bundle` packs `vendor/`, `manifest/`, `scripts/`, `tools/`, `examples/`, `docs/`,
+`README*` and `AGENTS.md` (everything `verify.sh` needs) and writes a `.sha256`
+next to the archive. Generated directories — `examples/rust-offline/vendor`,
+`target`, `.cargo`, `__pycache__` — are skipped, and the executable bit of
+`scripts/*.sh` is preserved so the tree still runs after `unzip`. Upload it with whatever you normally use (the
 arena.ai file panel, `scp`, a GitHub release asset, a gist…).
 
 > Keep the checkout short: `C:\src\arena.libs`, not
@@ -67,7 +106,7 @@ arena.ai file panel, `scp`, a GitHub release asset, a gist…).
 | `github --repo owner/name --pattern '*.zip'` | Downloads release assets (useful for prebuilt binaries). Note: release assets are **blocked on the VM**, so this is a Windows-only capability. |
 | `verify` | Re-checks every file recorded in `manifest/sources.json` against its SHA-256. |
 | `bundle` | Packs everything for the trip to the VM. |
-| `selftest` | 13 self-checks of the resolver and the parsers. Run it after editing the script. |
+| `selftest` | 16 self-checks of the resolver, the index loader and the parsers. Run it after editing the script. |
 
 Common flags: `--dry-run` (resolve and print, download nothing), `--jobs N`
 (default 4), `--out DIR`, `--index-file PATH` (use a local `Packages` file
