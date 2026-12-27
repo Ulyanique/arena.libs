@@ -214,47 +214,63 @@ function Test-PythonCall {
         return $probe
     }
 
-    $probeArgs = @()
-    $probeArgs += $prefix
-    $probeArgs += @('-c', 'import sys; print(str(sys.version_info[0]) + "." + str(sys.version_info[1]))')
+    # Two probes, because argument quoting is the thing that breaks native calls
+    # in Windows PowerShell 5.1: it does not escape embedded double quotes, so
+    # 'print("3")' reaches Python as 'print(3)' -> SyntaxError -> looks exactly
+    # like "no Python installed". `--version` needs no quoting at all, and the
+    # -c fallback deliberately contains no quote characters either.
+    $attempts = @()
+    $attempts += ,@('--version')
+    $attempts += ,@('-c', 'import sys; print(sys.version.split()[0])')
 
-    $oldEap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $code = -1
-    $text = ''
-    try {
-        $out = & $exe @probeArgs 2>&1
-        $code = $LASTEXITCODE
-        $text = ((@($out) | ForEach-Object { "$_" }) -join ' ').Trim()
-    } catch {
+    $failure = 'no output'
+    foreach ($extra in $attempts) {
+        $probeArgs = @()
+        $probeArgs += $prefix
+        $probeArgs += $extra
+
+        $oldEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $code = -1
+        $text = ''
+        try {
+            $out = & $exe @probeArgs 2>&1
+            $code = $LASTEXITCODE
+            $text = ((@($out) | ForEach-Object { "$_" }) -join ' ').Trim()
+        } catch {
+            $code = -1
+            $text = 'could not start: ' + $_.Exception.Message
+        }
         $ErrorActionPreference = $oldEap
-        $probe.Detail = 'could not start: ' + $_.Exception.Message
-        return $probe
-    }
-    $ErrorActionPreference = $oldEap
 
-    if ($code -ne 0) {
-        $detail = 'exit code ' + $code
-        if ($text) { $detail = $detail + ': ' + $text }
-        $probe.Detail = $detail
+        if ($text.Length -gt 150) { $text = $text.Substring(0, 147) + '...' }
+
+        if ($code -ne 0) {
+            $failure = 'exit code ' + $code
+            if ($text) { $failure = $failure + ': ' + $text }
+            continue
+        }
+
+        $match = [regex]::Match($text, '([0-9]+)\.([0-9]+)')
+        if (-not $match.Success) {
+            $failure = 'unexpected output: ' + $text
+            continue
+        }
+
+        $major = [int]$match.Groups[1].Value
+        $minor = [int]$match.Groups[2].Value
+        if (($major -lt 3) -or (($major -eq 3) -and ($minor -lt 8))) {
+            $probe.Detail = 'Python ' + $major + '.' + $minor + ' is too old (3.8+ required)'
+            return $probe
+        }
+
+        $probe.Ok = $true
+        $probe.Version = $match.Value
+        $probe.Detail = 'ok'
         return $probe
     }
 
-    $match = [regex]::Match($text, '([0-9]+)\.([0-9]+)')
-    if (-not $match.Success) {
-        $probe.Detail = 'unexpected output: ' + $text
-        return $probe
-    }
-    $major = [int]$match.Groups[1].Value
-    $minor = [int]$match.Groups[2].Value
-    if (($major -lt 3) -or (($major -eq 3) -and ($minor -lt 8))) {
-        $probe.Detail = 'Python ' + $major + '.' + $minor + ' is too old (3.8+ required)'
-        return $probe
-    }
-
-    $probe.Ok = $true
-    $probe.Version = ([string]$major) + '.' + ([string]$minor)
-    $probe.Detail = 'ok'
+    $probe.Detail = $failure
     return $probe
 }
 
