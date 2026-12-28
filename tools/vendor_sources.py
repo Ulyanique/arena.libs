@@ -41,8 +41,8 @@ DEBIAN_POOL = "https://deb.debian.org/debian"
 TOOLCHAIN_URLS = {
     "cmake-": "https://github.com/Kitware/CMake/releases/download/v{version}/cmake-{version}-linux-x86_64.tar.gz",
     "pdfium-": "https://storage.googleapis.com/chrome-for-testing-public/{version}/linux64/pdfium-linux64.zip",
-    "xvfb-static-glx-": "built by Ulyanique/arena.libs (see docs/virtual-display.md)",
-    "xvfb-static-no-glx-": "built by Ulyanique/arena.libs (see docs/virtual-display.md)",
+    "xvfb-static-glx-llvmpipe-linux-x86_64.tar.gz": "https://github.com/shkolnik/xvfb-static/releases/download/v21.1.24-r3/xvfb-static-glx-llvmpipe-linux-x86_64.tar.gz",
+    "xvfb-static-no-glx-linux-x86_64.tar.gz": "https://github.com/shkolnik/xvfb-static/releases/download/v21.1.24-r3/xvfb-static-no-glx-linux-x86_64.tar.gz",
     "arena_rust_toolchain": "https://pypi.org/project/arena-rust-toolchain/{version}/",
     "ghidra_": "https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build",
     "jdk-21": "https://github.com/adoptium/temurin21-binaries/releases",

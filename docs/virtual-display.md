@@ -43,8 +43,8 @@ see [Gotchas](#gotchas).
 | `--xvfb` | Binary | Size | Needs packages | GLX / OpenGL |
 |----------|--------|------|----------------|--------------|
 | `system` | `/usr/bin/Xvfb` 21.1.7 (vendored `.deb`) | — | yes (`libGL.so.1`, `libxfont2`, `libaudit1`, …) | yes, with the Mesa `.deb` set |
-| `static-glx` | `vendor/toolchains/xvfb-static-glx-llvmpipe-*.tar.gz` | 34 MB | **no**, static binary | yes, llvmpipe GL 4.5 |
-| `static-noglx` | `vendor/toolchains/xvfb-static-no-glx-*.tar.gz` | 4 MB | **no**, static binary | no (X11 + screenshots only) |
+| `static-glx` | `vendor/toolchains/xvfb-static-glx-llvmpipe-*.tar.gz` (`shkolnik/xvfb-static` `v21.1.24-r3`) | 34 MB | **no**, static binary | yes, llvmpipe GL 4.5 |
+| `static-noglx` | `vendor/toolchains/xvfb-static-no-glx-*.tar.gz` (`shkolnik/xvfb-static` `v21.1.24-r3`) | 4 MB | **no**, static binary | no (X11 + screenshots only) |
 | `auto` (default) | best available, in that order | | | |
 
 The static builds are the answer to "the VM cannot install packages at all":

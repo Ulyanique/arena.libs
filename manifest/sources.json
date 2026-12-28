@@ -4490,14 +4490,14 @@
     "suite": "bookworm"
   },
   "xvfb-static-glx-llvmpipe-linux-x86_64.tar.gz": {
-    "url": "built by Ulyanique/arena.libs (see docs/virtual-display.md)",
+    "url": "https://github.com/shkolnik/xvfb-static/releases/download/v21.1.24-r3/xvfb-static-glx-llvmpipe-linux-x86_64.tar.gz",
     "sha256": "28eaacf327ab83059e6337cb128352ccad6c7723e48c436f7bf6b643b562fc91",
     "size": 35175740,
     "kind": "toolchain",
     "recorded_by": "tools/vendor_sources.py"
   },
   "xvfb-static-no-glx-linux-x86_64.tar.gz": {
-    "url": "built by Ulyanique/arena.libs (see docs/virtual-display.md)",
+    "url": "https://github.com/shkolnik/xvfb-static/releases/download/v21.1.24-r3/xvfb-static-no-glx-linux-x86_64.tar.gz",
     "sha256": "516b48830894fb55e18a96f666a9565b10cf174b9990adff3892f44b78cdaf16",
     "size": 4096299,
     "kind": "toolchain",
