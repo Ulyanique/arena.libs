@@ -1,0 +1,41 @@
+# Build output of scripts/verify.sh and friends
+/tmp/
+/build/
+*.o
+*.a
+*.so
+!vendor/**/*.so
+
+# Local scratch
+*.log
+*.png
+!docs/**/*.png
+!assets/**/*.png
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Node
+node_modules/
+
+# Fetcher output (bundles are uploaded, not committed)
+/dist/
+# Cargo build products and generated vendor tree of the offline example
+# (scripts/install-crates.sh / verify.sh recreate both; the extracted crates
+#  carry their own .github/workflows files, which this repo's token cannot push)
+examples/rust-offline/target/
+examples/rust-offline/vendor/
+examples/rust-offline/.cargo/
+
+# Runtimes carried over from a networked machine (Go, .NET, PHP, devtools)
+# stay ignored, while vendored split archives for JDK and Ghidra are tracked.
+/vendor/stacks/*
+!/vendor/stacks/.gitkeep
+!/vendor/stacks/README.md
+!/vendor/stacks/jdk/
+!/vendor/stacks/jdk/*
+!/vendor/stacks/ghidra/
+!/vendor/stacks/ghidra/*

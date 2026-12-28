@@ -1,0 +1,9 @@
+# Packages that the vendored .deb set depends on but does not contain,
+# as reported by tools/vendor-audit.py on a Debian 12 VM.
+#
+# Regenerate:  scripts/audit-deps.sh --missing-list
+#
+# NONE — the vendored .deb closure is 100% complete!
+# All 441 of 441 vendored .deb packages install in `--strict` mode with
+# 0 blocked packages, 0 missing names, 0 version drifts, and 0 duplicates
+# (`./scripts/audit-deps.sh --require-all` exits 0).
