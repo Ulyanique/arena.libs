@@ -7,7 +7,7 @@ what "done" looks like, and how to check it.
 
 | Item | Outcome |
 |------|---------|
-| #1 close the `.deb` closure | **99.8% done**: **439** vendored (`249 MB`), **438** installable, **0** drift; GTK3/Cairo/Pango/WebKitGTK work, only `libnghttp2-dev` (+ `libssl-dev` from `bookworm-security`, now fixed in `fetch_deps.py`) left → §1 |
+| #1 close the `.deb` closure | **done**: **441/441** vendored (`252 MB`), **441** installable, **0** blocked, **0** missing, **0** drift (`audit-deps.sh --require-all` exits 0; `--strict` clean) |
 | #2 make Rust real | **done**: rustc 1.97.0 + cargo + clippy + rustfmt + libstd + LLVM tools + wasm32 (wheels vendored in `vendor/toolchains/rust-pypi/`), offline crate builds ([rust.md](rust.md)) |
 | #3 ship a debugger | **done**: `gdb` 13.1 (+ `libc6-dbg`), `strace`, `ltrace`, `valgrind`, `file` vendored; `scripts/debug-core.sh`; `verify.sh` `debug` core+bt check passes |
 | #6 missing languages (Go, Java, Ghidra, Zig, PyGhidra) | **done**: Temurin JDK 21 + PyPI JRE 25 (`jdk4py`), Ghidra 12.2 + offline `PyGhidra` (`arena-pyghidra`, `examples/ghidra/decompile_demo.py`), Go 1.27 (`GOPROXY=direct`), Zig 0.17 (`zig cc`) |
@@ -20,27 +20,21 @@ what "done" looks like, and how to check it.
 
 ---
 
-## P0 — the remaining closure gap
+## P0 — closed
 
-### 1. Close the `.deb` dependency closure (final `bookworm-security` pair)
+### 1. Close the `.deb` dependency closure ✅ done
 
-**Now:** 439 vendored packages, **438 installable**, **0 version drifts**,
-only **1 package (`libsoup-3.0-dev`) blocked** in `--strict` mode by `libnghttp2-dev`
-(plus `libssl-dev`), which previously 404'd because `fetch_deps.py` lacked
-`debian-security` pool routing (now fixed). Full GTK3/Cairo/Pango/GDK-Pixbuf/Adwaita/WebKitGTK
-4.1/GStreamer compilation and linking work. Details:
-[inventory.md](inventory.md#3-the-vendored-set-exactly).
+**Now:** **441 vendored packages, 441 installable, 0 blocked, 0 missing, 0
+version drifts.** Full C/C++, X11, Mesa OpenGL, PDFium, debuggers
+(`gdb`/`strace`/`ltrace`/`valgrind`), GTK3, Cairo, Pango, GDK-Pixbuf, Adwaita,
+GStreamer, `libsoup-3.0`, OpenSSL (`libssl-dev`), `libnghttp2-dev`, and
+WebKitGTK 4.1 all install cleanly under `sudo ./scripts/install-debs.sh --strict`
+and `./scripts/audit-deps.sh --require-all` exits 0.
 
-**Fastest fix:** `py -3 tools\fetch\fetch_deps.py debs --profile tauri` on
-Windows (pulls `libnghttp2-dev` + `libssl-dev` from `debian-security`), then
-`bundle` and `gen-manifest.sh`.
-
-**Done when:** `./scripts/audit-deps.sh --require-all` exits 0, and
-`sudo ./scripts/install-debs.sh --strict` succeeds with zero forced dependencies.
-
-**How:** run `debs --profile tauri` with the fixed `_pool_base` in
-`tools/fetch/fetch_deps.py`, commit the 2 `.deb`s + regenerated manifests, and
-verify with `audit-deps.sh --require-all`.
+Also fixed in `tools/fetch/fetch_deps.py`:
+- `_pool_base` routes `pool/updates/` security stanzas to `debian-security`
+- `record_source()` writes `manifest/sources.json` under a lock + atomic replace
+  so parallel download workers never truncate provenance entries.
 
 ### 2. Make Rust real ✅ done
 

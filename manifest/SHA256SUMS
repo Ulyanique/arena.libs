@@ -220,6 +220,7 @@ a241c2adc7438a7e217f32544028489981768a349d3e48673392703255c7b88e  vendor/deb/boo
 b1292c749172e7623547ecf684da57d3ec6ca22109f08b11bbb9e6be6e6beb95  vendor/deb/bookworm/amd64/libmp3lame0_3.100-6_amd64.deb
 a10ad0d59995b859797a5f20d2833672051d0b2c7dab4c71f2e79258b2e3f631  vendor/deb/bookworm/amd64/libmpg123-0_1.31.2-1+deb12u1_amd64.deb
 72300f09f02669c06c99b641ea795d52300ec7eb65eaccddf7bc3b72934f0ef5  vendor/deb/bookworm/amd64/libncurses6_6.4-4_amd64.deb
+6a3271848f92406b002acf57babea070b7b5d15f035f3efd16adb12d25ea648f  vendor/deb/bookworm/amd64/libnghttp2-dev_1.52.0-1+deb12u3_amd64.deb
 f67acb0477aed0354f411172e37af338f3ac6bd4f3766134a2cf5539884b5a28  vendor/deb/bookworm/amd64/libogg0_1.3.5-3_amd64.deb
 43d5cd7de2f591e27f95996f8484767f46b0bbc1b8a0ac58cc64987b99fb9369  vendor/deb/bookworm/amd64/libopengl-dev_1.6.0-1_amd64.deb
 dc71cb5aaddeb8b09b3d63b8426fd651d8c79ad55b23dbe640c1abbc94c85013  vendor/deb/bookworm/amd64/libopengl0_1.6.0-1_amd64.deb
@@ -277,6 +278,7 @@ d3eac276ef1db0230cba32b68f510eb694d25fd35b7c970c965d8fcc3398d319  vendor/deb/boo
 29d5422175800136cd44e107ae2af83ad6d4cae2de025c4e2ef320fd828686b4  vendor/deb/bookworm/amd64/libspectre1_0.2.12-1_amd64.deb
 0b6f64c60624c87dcd12e58fae56882355908822d077a718022aad888ade0e1e  vendor/deb/bookworm/amd64/libspeex1_1.2.1-2_amd64.deb
 afb550eb103e717000a2c7adae2e06e3eebd2952bf7d243ae2f1ca8594307563  vendor/deb/bookworm/amd64/libsqlite3-dev_3.40.1-2+deb12u2_amd64.deb
+43ef5c109056b1507a0972631ee8292e727029aeda1516b4672cb041730ae3af  vendor/deb/bookworm/amd64/libssl-dev_3.0.20-1~deb12u2_amd64.deb
 e0f6e357f327e80f26438dcda9c9304c43e2f3343359c6a5075d0b10ddfdb05d  vendor/deb/bookworm/amd64/libsvtav1enc1_1.4.1+dfsg-1_amd64.deb
 f4be3742ca1d72390e02178e1a2c3ac008eb15fc19eb164a896b9fd8e582054f  vendor/deb/bookworm/amd64/libsysprof-4-dev_3.46.0-4_amd64.deb
 a882efefee731a1af2f275e173c9247b60f8401fb3396b3435735e9ec8401f60  vendor/deb/bookworm/amd64/libsysprof-4_3.46.0-4_amd64.deb

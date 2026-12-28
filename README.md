@@ -97,13 +97,13 @@ headless browser — both produced inside the VM:
 ```
 arena.libs/
 ├── vendor/
-│   ├── deb/bookworm/amd64/      439 .deb files (249 MB) - the offline apt replacement
+│   ├── deb/bookworm/amd64/      441 .deb files (252 MB) - the offline apt replacement
 │   ├── toolchains/              cmake, pdfium, static Xvfb x2
 │   │   └── rust-pypi/           the 4 arena-rust-toolchain wheels (283 MB, offline Rust)
 │   ├── crates/                  .crate archives for offline cargo builds
 │   └── stacks/                  jdk/ (JDK 21, 206 MB), ghidra/ (12.2, 567 MB) + Go/.NET/PHP/devtools slots
 ├── manifest/
-│   ├── SHA256SUMS               checksums of every vendored byte (458 entries)
+│   ├── SHA256SUMS               checksums of every vendored byte (460 entries)
 │   ├── packages.tsv             package/version/size/sha256/depends inventory
 │   ├── toolchains.tsv           toolchain and stack archive inventory (17 artifacts)
 │   ├── INVENTORY.md             human summary
@@ -170,7 +170,7 @@ Flags worth knowing:
 
 | Flag | Effect |
 |------|--------|
-| `--strict` | never force a dependency; skips blocked packages (`libsoup-3.0-dev` until `libnghttp2-dev` is added) |
+| `--strict` | never force a dependency; all 441 vendored `.deb`s install cleanly without forcing |
 | `--skip-debs`, `--skip-toolchains` | partial runs |
 | `--check` | verify only: checksums + capability report, changes nothing |
 | `--verify-checksums` | validate every vendored file against `manifest/SHA256SUMS` |
@@ -314,9 +314,9 @@ stays strictly offline.
 
 The auditor resolves every `Depends`/`Pre-Depends` clause against what this VM
 already has plus what `vendor/` provides, and separates *truly missing* packages
-from *version drift*. Current state on a pristine VM: **439 vendored packages,
-438 installable, 1 blocked (`libsoup-3.0-dev`), 1 missing (`libnghttp2-dev`),
-0 version drifts** — itemised in
+from *version drift*. Current state on a pristine VM: **441 vendored packages,
+441 installable, 0 blocked, 0 missing, 0 version drifts** — `./scripts/audit-deps.sh --require-all`
+exits 0, itemised in
 [docs/inventory.md](docs/inventory.md#3-the-vendored-set-exactly) and
 [manifest/missing-packages.txt](manifest/missing-packages.txt).
 
@@ -426,10 +426,10 @@ See [docs/inventory.md](docs/inventory.md) for the measured state,
   that — but swap, ulimits and parallelism do help. Measured numbers, the
   "can I run X here?" table and the mitigations: [docs/limits.md](docs/limits.md).
 
-- **GUI toolkits**: GTK3 3.24, Cairo, Pango, GDK-Pixbuf, Adwaita, and WebKitGTK
-  4.1 are vendored and link cleanly (438/439 `.deb`s installable, 0 drift); only
-  `libnghttp2-dev` (+ `libssl-dev` from `bookworm-security`) remains to finish
-  the `--profile tauri` `--strict` closure (`fetch_deps.py debs --profile tauri`).
+- **GUI toolkits**: GTK3 3.24, Cairo, Pango, GDK-Pixbuf, Adwaita, `libsoup-3.0`,
+  OpenSSL (`libssl-dev`), and WebKitGTK 4.1 are vendored and install cleanly in
+  `--strict` mode (**441/441 installable, 0 blocked, 0 missing, 0 drift**);
+  Qt/wxWidgets/FLTK still need `fetch_deps.py debs --add ...`.
 - **Languages**: Java 21 (`javac`/`java`), Go, Bun, Deno, Zig, and Rust all work;
   still missing are .NET, Ruby, Lua, Haskell, and PHP — all need
   `fetch_deps.py stacks` + a bundle. (Note: Ghidra 12.2 runs headless analysis

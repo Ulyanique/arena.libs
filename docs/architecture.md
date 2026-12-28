@@ -15,7 +15,7 @@
                                           │
         ┌─────────────────────────────────┴────────────────────────────────────────────────────┐
         │ arena.libs                                                                           │
-        │   vendor/deb/**        → replaces `apt-get install` (439 packages, dependency-ordered)│
+        │   vendor/deb/**        → replaces `apt-get install` (441 packages, dependency-ordered)│
         │   vendor/toolchains/** → replaces `apt-get install cmake` / rustup / Xvfb / pdfium    │
         │   vendor/crates/**     → replaces crates.io for `cargo build --offline`               │
         │   manifest/**          → proves what you have (sha256, inventory, provenance, gaps)   │
@@ -91,7 +91,7 @@ and get a user-local install (dpkg aside).
 ## Why a python dependency resolver instead of `apt`
 
 `apt-get -f install` needs an index and a mirror. `dpkg -i *.deb` gives no
-pre-flight information at all: it will happily unpack 439 packages, fail to
+pre-flight information at all: it will happily unpack 441 packages, fail to
 configure 13 of them, and leave you reading `/var/log/dpkg.log` to find out why
 builds fail later. `tools/vendor-audit.py` answers the same questions locally in
 300 ms, understands `Provides`, version operators, architecture qualifiers and

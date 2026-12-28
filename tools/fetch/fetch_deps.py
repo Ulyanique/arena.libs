@@ -39,7 +39,9 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import textwrap
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -178,28 +180,39 @@ def download(url: str, dest: Path, expected_sha256: str | None = None,
     raise RuntimeError(f"download failed: {url}: {last}") from last
 
 
+_SOURCES_LOCK = threading.Lock()
+
+
+def _write_sources_atomic(data: dict) -> None:
+    MANIFEST.mkdir(parents=True, exist_ok=True)
+    tmp = SOURCES_JSON.with_name(f".sources.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(dict(sorted(data.items())), indent=2) + "\n",
+                   encoding="utf-8")
+    os.replace(tmp, SOURCES_JSON)
+
+
 def record_source(filename: str, *, url: str, sha256: str, size: int | None,
                   kind: str, extra: dict | None = None):
     """Append provenance to manifest/sources.json (consumed by gen-manifest.sh)."""
-    MANIFEST.mkdir(parents=True, exist_ok=True)
-    data = {}
-    if SOURCES_JSON.exists():
-        try:
-            data = json.loads(SOURCES_JSON.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            data = {}
-    entry = {
-        "url": url,
-        "sha256": sha256,
-        "size": size,
-        "kind": kind,
-        "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }
-    if extra:
-        entry.update(extra)
-    data[filename] = entry
-    SOURCES_JSON.write_text(json.dumps(dict(sorted(data.items())), indent=2) + "\n",
-                            encoding="utf-8")
+    with _SOURCES_LOCK:
+        MANIFEST.mkdir(parents=True, exist_ok=True)
+        data = {}
+        if SOURCES_JSON.exists():
+            try:
+                data = json.loads(SOURCES_JSON.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                data = {}
+        entry = {
+            "url": url,
+            "sha256": sha256,
+            "size": size,
+            "kind": kind,
+            "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        if extra:
+            entry.update(extra)
+        data[filename] = entry
+        _write_sources_atomic(data)
 
 
 # ---------------------------------------------------------------------------
@@ -1430,21 +1443,21 @@ def locate_artifact(filename: str) -> Path | None:
 
 def prune_sources(*, quiet: bool = False) -> int:
     """Drop provenance entries whose file is gone (deleted pins, replaced versions)."""
-    if not SOURCES_JSON.exists():
-        return 0
-    try:
-        data = json.loads(SOURCES_JSON.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return 0
-    keep = {name: entry for name, entry in data.items() if locate_artifact(name)}
-    dropped = len(data) - len(keep)
-    if dropped:
-        SOURCES_JSON.write_text(json.dumps(dict(sorted(keep.items())), indent=2) + "\n",
-                                encoding="utf-8")
-        if not quiet:
-            Color.info(f"pruned {dropped} stale provenance entr"
-                       f"{'y' if dropped == 1 else 'ies'} from sources.json")
-    return dropped
+    with _SOURCES_LOCK:
+        if not SOURCES_JSON.exists():
+            return 0
+        try:
+            data = json.loads(SOURCES_JSON.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return 0
+        keep = {name: entry for name, entry in data.items() if locate_artifact(name)}
+        dropped = len(data) - len(keep)
+        if dropped:
+            _write_sources_atomic(keep)
+            if not quiet:
+                Color.info(f"pruned {dropped} stale provenance entr"
+                           f"{'y' if dropped == 1 else 'ies'} from sources.json")
+        return dropped
 
 
 def cmd_verify(args) -> int:
@@ -1632,6 +1645,24 @@ def cmd_selftest(args) -> int:
     check("_pool_base routes security updates to debian-security",
           _pool_base(fake_args, sec_stanza) == SECURITY_PRESETS["snapshot"]
           and _pool_base(fake_args, main_stanza) == MIRROR_PRESETS["snapshot"])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        saved = (globals()["MANIFEST"], globals()["SOURCES_JSON"])
+        try:
+            tmanifest = Path(tmpdir)
+            tsources = tmanifest / "sources.json"
+            globals()["MANIFEST"] = tmanifest
+            globals()["SOURCES_JSON"] = tsources
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as tpool:
+                list(tpool.map(
+                    lambda i: record_source(f"pkg-{i}.deb", url=f"https://example/{i}",
+                                            sha256="a" * 64, size=i, kind="deb"),
+                    range(24),
+                ))
+            written = json.loads(tsources.read_text(encoding="utf-8"))
+            check("record_source is thread-safe under parallel workers", len(written) == 24)
+        finally:
+            globals()["MANIFEST"], globals()["SOURCES_JSON"] = saved
 
     failed = [name for name, ok in checks if not ok]
     print()

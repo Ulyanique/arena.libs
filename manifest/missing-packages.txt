@@ -1,17 +1,9 @@
 # Packages that the vendored .deb set depends on but does not contain,
-# as reported by tools/vendor-audit.py on a provisioned Debian 12 VM.
+# as reported by tools/vendor-audit.py on a Debian 12 VM.
 #
 # Regenerate:  scripts/audit-deps.sh --missing-list
-# Fetch them:  py -3 tools\fetch\fetch_deps.py debs --profile tauri
-#              (tools/fetch/fetch_deps.py now routes pool/updates/ to debian-security)
 #
-# Base C/C++, display (Xvfb/xdotool/scrot/x11vnc/xfonts), OpenGL (Mesa/DRI),
-# PDFium, debuggers (gdb/strace/ltrace/valgrind/file), GTK3, Cairo, Pango,
-# Adwaita, GStreamer, and WebKitGTK 4.1 are now present and installable
-# (438 of 439 packages, 0 version drifts). Only `libnghttp2-dev` (required by
-# `libsoup-3.0-dev`) and `libssl-dev` (from `bookworm-security`) remain to
-# re-fetch on Windows.
-
-libnghttp2-dev
-# Also in profile tauri (optional for WebKitGTK/GTK3, needed for --profile tauri closure):
-# libssl-dev
+# NONE — the vendored .deb closure is 100% complete!
+# All 441 of 441 vendored .deb packages install in `--strict` mode with
+# 0 blocked packages, 0 missing names, 0 version drifts, and 0 duplicates
+# (`./scripts/audit-deps.sh --require-all` exits 0).

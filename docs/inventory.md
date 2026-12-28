@@ -74,7 +74,7 @@ From `scripts/verify.sh` (22 checks, all green at the time of writing) and
 | Reverse engineer (Ghidra) | **yes** | **Ghidra 12.2** (`analyzeHeadless`, `ghidraRun`, `PyGhidra`) vendored in `vendor/stacks/ghidra/`; auto-uses Java 25 JRE (`jdk4py`) |
 | Run .NET / PHP / Ruby | **no** | all need a carried-in toolchain (`fetch_deps.py stacks`) |
 | Debug with gdb | **yes** | `gdb` 13.1 (+ `libc6-dbg`), `strace`, `ltrace`, `valgrind`, `file` vendored; `scripts/debug-core.sh` extracts backtraces without a PTY |
-| GTK3 / WebKitGTK development | **yes (438/439)** | GTK3 3.24, Cairo, Pango, GDK-Pixbuf, Adwaita, WebKitGTK 4.1 vendored & link cleanly; only `libnghttp2-dev` blocks `libsoup-3.0-dev` in `--strict` — see §3 |
+| GTK3 / WebKitGTK development | **yes (441/441)** | GTK3 3.24, Cairo, Pango, GDK-Pixbuf, Adwaita, WebKitGTK 4.1, `libsoup-3.0`, OpenSSL vendored & install in `--strict` (`0` blocked, `0` missing, `0` drift) — see §3 |
 
 `SKIP` in `verify.sh` is not a failure: it means the toolchain is absent and the
 check reported why.
@@ -97,7 +97,7 @@ fetcher. Per-stack recipes: [stack.md](stack.md).
 ## 3. The vendored set, exactly
 
 ```
-vendor/deb/bookworm/amd64/   439 .deb files, 249 MB
+vendor/deb/bookworm/amd64/   441 .deb files, 252 MB
 vendor/toolchains/           8 files (incl. 4 rust-pypi wheels), 376 MB
   cmake-3.31.12-linux-x86_64.tar.gz
   pdfium-linux-x64.tgz                     (152.0.7947.0)
@@ -108,25 +108,19 @@ vendor/stacks/               9 split zip parts (738 MB — Temurin JDK 21 + Ghid
 vendor/crates/               .crate archives for offline cargo builds
 ```
 
-Audit of that `.deb` set (`python3 tools/vendor-audit.py`):
+Audit of that `.deb` set (`python3 tools/vendor-audit.py --require-all`):
 
 | | count |
 |---|---|
-| vendored packages | 439 |
-| installable as-is | **438** |
-| not installable (unmet dependency) | **1** (`libsoup-3.0-dev`) |
-| package names still missing from the VM | 1 (`libnghttp2-dev`, plus `libssl-dev` in `tauri`) |
+| vendored packages | 441 |
+| installable as-is | **441** |
+| not installable (unmet dependency) | **0** |
+| package names still missing from the VM | **0** |
 | version drift vs. installed libs | **0** |
 
-The single remaining `--strict` gap is `libnghttp2-dev` (plus `libssl-dev`),
-both from `bookworm-security` (`pool/updates/`). Fetch them after pulling the
-`_pool_base` security-routing fix in `tools/fetch/fetch_deps.py`:
-
-```powershell
-py -3 tools\fetch\fetch_deps.py debs --profile tauri
-```
-
-Then `python3 tools/vendor-audit.py` reports `0 not installable`.
+The full closure for `default` + `cpp-gui` + `tauri` (C/C++, X11, Mesa OpenGL,
+PDFium, debuggers, GTK3, Cairo, Pango, WebKitGTK 4.1, `libsoup-3.0`, OpenSSL,
+`libnghttp2-dev`) installs cleanly under `sudo ./scripts/install-debs.sh --strict`.
 
 ---
 
@@ -137,7 +131,7 @@ Then `python3 tools/vendor-audit.py` reports `0 not installable`.
 | Compilers, Node, Python, Perl, ImageMagick | base image | already there |
 | CMake 3.31.12 | Kitware release tarball, vendored | `deb.debian.org` blocked |
 | PDFium 152 | Chrome-for-Testing era binary, vendored | not packaged in Debian at all |
-| Xvfb + X11 libs | 439 vendored `.deb`s (`dpkg -i`, incl. GTK3/WebKitGTK; `libnghttp2-dev` left for `--strict`) | mirror blocked |
+| Xvfb + X11 libs | 441 vendored `.deb`s (`dpkg -i --strict`, full closure incl. GTK3/WebKitGTK) | mirror blocked |
 | OpenGL (llvmpipe) | `libgl1`, `libglx-mesa0`, `libglapi-mesa`, `libgl1-mesa-dri`, `libdrm2`, `llvm15` from the vendor set | mirror blocked |
 | Dependency-free X server | `xvfb-static-*` archives (single static binary) | survives a VM with *no* packages installed at all |
 | Rust 1.97.0 | `vendor/toolchains/rust-pypi/` wheels (283 MB, also on PyPI) | `static.rust-lang.org` + `rustup` blocked |
@@ -173,7 +167,7 @@ a machine that is not restricted.
 The numbers here are generated, not written by hand:
 
 ```bash
-make audit        # 439 / 438 / 1 and the missing-name list
+make audit        # 441 / 441 / 0 blocked / 0 drift
 make manifest     # manifest/INVENTORY.md + SHA256SUMS
 make verify       # the capability table in §2
 make doctor       # network + capability verdict, live

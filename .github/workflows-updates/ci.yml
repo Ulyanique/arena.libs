@@ -110,10 +110,12 @@ jobs:
         run: scripts/doctor.sh --json | tee /tmp/doctor-before.json || true
 
       - name: provision from the vendored set
-        run: sudo scripts/bootstrap.sh || true
+        run: sudo scripts/bootstrap.sh --strict
 
-      - name: vendored set audit
-        run: scripts/audit-deps.sh | tail -n 20
+      - name: vendored set audit (strict closure check)
+        run: |
+          scripts/audit-deps.sh --require-all --order >/dev/null
+          scripts/audit-deps.sh --summary
 
       - name: verify (build + run every smoke test, JSON schema check)
         run: |

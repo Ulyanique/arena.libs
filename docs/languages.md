@@ -32,11 +32,10 @@ Works: C11/C17, C++17, most C++20 (`gcc 12`), OpenMP, `-fsanitize=address,undefi
 
 Works too: OpenGL 4.5 through Mesa **llvmpipe** on the virtual display (GLX,
 `-lGL`), CMake + CTest, `pkg-config`, static linking, and **GTK3 / Cairo / Pango /
-WebKitGTK 4.1** UI toolkits (`pkg-config --cflags --libs gtk+-3.0`).
+libsoup-3.0 / OpenSSL / WebKitGTK 4.1** UI toolkits (`pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1`).
 
-Does not work yet: Qt/wxWidgets/FLTK (need `debs --add`), `libsoup-3.0-dev`
-strict dep `libnghttp2-dev` (see [inventory.md](inventory.md#3-the-vendored-set-exactly)),
-Vulkan, `autoconf`-style regeneration of `configure`
+Does not work yet: Qt/wxWidgets/FLTK (need `debs --add`), Vulkan, `autoconf`-style
+regeneration of `configure`
 (no `autoconf`/`automake`/`libtool`). `ninja` comes from PyPI
 (`install-pytools.sh`), the base image has no binary.
 
