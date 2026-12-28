@@ -135,6 +135,7 @@ if [ "$WARM" = "1" ]; then
     info "extracting the browser binary (first run only, ~2 s)"
 fi
 if out="$("$REPO_ROOT/scripts/browser.sh" version 2>&1)"; then
+    [ "$(id -u)" -eq 0 ] && chmod -R a+rX /tmp/chromium /tmp/locales /tmp/fonts 2>/dev/null || true
     printf '%s\n' "$out" | sed 's/^/  /'
     ok "Chromium launches"
 else

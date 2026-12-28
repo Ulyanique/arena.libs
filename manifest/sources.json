@@ -109,6 +109,48 @@
     "arch": "amd64",
     "suite": "bookworm"
   },
+  "ghidra_12.2_PUBLIC.zip.001": {
+    "url": "https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build",
+    "sha256": "2c113abc13688fadd338fae3d8bf099717060f848335fa5793fba84494ebcb7a",
+    "size": 99614720,
+    "kind": "toolchain",
+    "recorded_by": "tools/vendor_sources.py"
+  },
+  "ghidra_12.2_PUBLIC.zip.002": {
+    "url": "https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build",
+    "sha256": "42f82704c874bd9d54bce6d3a922f2607dcea3e1c9466592e863bbe5b57b38a4",
+    "size": 99614720,
+    "kind": "toolchain",
+    "recorded_by": "tools/vendor_sources.py"
+  },
+  "ghidra_12.2_PUBLIC.zip.003": {
+    "url": "https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build",
+    "sha256": "dc0b1218d827fc83106d5e0c80d346005299a8d5e242ce4f0e58e3e12324be6a",
+    "size": 99614720,
+    "kind": "toolchain",
+    "recorded_by": "tools/vendor_sources.py"
+  },
+  "ghidra_12.2_PUBLIC.zip.004": {
+    "url": "https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build",
+    "sha256": "3c7e809820b5d3fc02f3bb6ae2f74decaca9555bf3393ef3b01aac559cbd1a22",
+    "size": 99614720,
+    "kind": "toolchain",
+    "recorded_by": "tools/vendor_sources.py"
+  },
+  "ghidra_12.2_PUBLIC.zip.005": {
+    "url": "https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build",
+    "sha256": "726d1decafaa24b970ac82f3fe3ba99be17756b377db000a332ed69d26a7761d",
+    "size": 99614720,
+    "kind": "toolchain",
+    "recorded_by": "tools/vendor_sources.py"
+  },
+  "ghidra_12.2_PUBLIC.zip.006": {
+    "url": "https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build",
+    "sha256": "7452d5dc57e386b6833a14ddab29e266d7dbc7682b78abbdb1eef3d775b60d34",
+    "size": 68617310,
+    "kind": "toolchain",
+    "recorded_by": "tools/vendor_sources.py"
+  },
   "groff-base_1.22.4-10_amd64.deb": {
     "url": "https://snapshot.debian.org/archive/debian/20260610T000000Z/pool/main/g/groff/groff-base_1.22.4-10_amd64.deb",
     "sha256": "3de38b55bcccbdaf56c030d5011c6afc76bf6fdc8986ae4f1b2087eef0ddcad0",
@@ -119,6 +161,27 @@
     "version": "1.22.4-10",
     "arch": "amd64",
     "suite": "bookworm"
+  },
+  "jdk-21.0.13.1+2.zip.001": {
+    "url": "https://github.com/adoptium/temurin21-binaries/releases",
+    "sha256": "00e1b2f212c585181c544e0b518a17694e70d64eca375d544ee346dbbbedf564",
+    "size": 99614720,
+    "kind": "toolchain",
+    "recorded_by": "tools/vendor_sources.py"
+  },
+  "jdk-21.0.13.1+2.zip.002": {
+    "url": "https://github.com/adoptium/temurin21-binaries/releases",
+    "sha256": "e45d23727d07e17d6a9a550f1089a3e47d3c3ed60a21283fddeb132f5766b9a5",
+    "size": 99614720,
+    "kind": "toolchain",
+    "recorded_by": "tools/vendor_sources.py"
+  },
+  "jdk-21.0.13.1+2.zip.003": {
+    "url": "https://github.com/adoptium/temurin21-binaries/releases",
+    "sha256": "b17787cd470ea2247c1613ae3c7e944b69b51de017e73dbf15cc1a46193fdd20",
+    "size": 7087156,
+    "kind": "toolchain",
+    "recorded_by": "tools/vendor_sources.py"
   },
   "libavahi-client3_0.8-10+deb12u1_amd64.deb": {
     "url": "https://snapshot.debian.org/archive/debian/20260610T000000Z/pool/main/a/avahi/libavahi-client3_0.8-10+deb12u1_amd64.deb",

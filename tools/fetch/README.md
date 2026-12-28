@@ -145,7 +145,7 @@ py -3 tools\fetch\fetch_deps.py bundle --lean --split 95
 
 `fetch-all.ps1` does this by default; `-Full` puts the wheels back for an offline
 target. On the VM the fallback downloads 283 MB from PyPI in about 20 seconds and
-installs a working `rustc`/`cargo`, after which `scripts/verify.sh` is 19/19 again.
+installs a working `rustc`/`cargo`, after which `scripts/verify.sh` is 21/21 again.
 
 ### Git as the transport: the 100 MB per-file limit
 

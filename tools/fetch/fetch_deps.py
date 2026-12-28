@@ -1409,7 +1409,16 @@ def locate_artifact(filename: str) -> Path | None:
         DEB_DIR / filename, TOOLCHAIN_DIR / filename, CRATE_DIR / filename,
         TOOLCHAIN_DIR / "rust-pypi" / filename, VENDOR / filename,
     ]
-    return next((c for c in candidates if c.exists()), None)
+    found = next((c for c in candidates if c.exists()), None)
+    if found is not None:
+        return found
+    stack_dir = VENDOR / "stacks"
+    if stack_dir.is_dir():
+        for sub in stack_dir.iterdir():
+            cand = sub / filename
+            if cand.is_file():
+                return cand
+    return None
 
 
 def prune_sources(*, quiet: bool = False) -> int:

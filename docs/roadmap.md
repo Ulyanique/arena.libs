@@ -124,8 +124,9 @@ e.g. `vendor/deb/bookworm/amd64/gui/`, installed by `install-debs.sh --group gui
 | Language | Cheapest realistic path | Status here |
 |----------|------------------------|-------------|
 | Zig | `scripts/install-pytools.sh --profile zig` (PyPI wheel) | ✅ done in this repo |
-| Java (JRE) | `scripts/install-pytools.sh --profile java` (jdk4py wheel) | ✅ done (no `javac`) |
-| Java (JDK) | vendor `openjdk-17-jdk-headless` or a Temurin tarball via GitHub releases | todo |
+| Java (JRE) | `scripts/install-pytools.sh --profile java` (jdk4py 25 wheel) | ✅ done (used by Ghidra 12.2) |
+| Java (JDK) | Temurin 21 split archive in `vendor/stacks/jdk/` (`bootstrap.sh` / `--vendor`) | ✅ done (`javac`, `java`, `jar`, `jshell`) |
+| Ghidra | Ghidra 12.2 split archive in `vendor/stacks/ghidra/` + `jdk4py` 25 fallback | ✅ done (`analyzeHeadless`, `ghidraRun`) |
 | Go | GitHub release tarball of the toolchain + `GOFLAGS=-mod=vendor` | todo |
 | .NET | Microsoft's tarball is on `dot.net`, blocked; needs a GitHub mirror | todo |
 | Ruby / PHP / Lua | compile from GitHub source (deps: `libssl-dev`, `libxml2-dev`, `libreadline-dev`) or vendor `.deb`s | todo |

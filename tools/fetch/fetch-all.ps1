@@ -558,7 +558,7 @@ try {
             }
             Write-Host "    cd ~/arena.libs"
             Write-Host "    sudo ./scripts/bootstrap.sh"
-            Write-Host "    ./scripts/verify.sh                  # 19 checks"
+            Write-Host "    ./scripts/verify.sh                  # 21 checks"
             Write-Host "    sudo ./scripts/gen-manifest.sh        # checksums for the new .deb files"
             if ($WithStacks -or $Everything) {
                 Write-Host "    sudo ./scripts/install-runtimes.sh --vendor   # Go, JDK, .NET, PHP, devtools"

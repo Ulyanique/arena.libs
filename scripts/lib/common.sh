@@ -118,7 +118,12 @@ unresolved_libs() {
     ldd "$bin" 2>/dev/null | awk '/not found/ {print $1}'
 }
 
-mkdir_state() { mkdir -p "$ARENA_STATE_DIR"; }
+mkdir_state() {
+    mkdir -p "$ARENA_STATE_DIR"
+    if [ "$(id -u)" -eq 0 ]; then
+        chmod 1777 "$ARENA_STATE_DIR" 2>/dev/null || true
+    fi
+}
 
 # --- python helper: run the vendor auditor ----------------------------------
 # Prints JSON on stdout. Fails if the tool is missing so callers can degrade.

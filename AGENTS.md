@@ -7,7 +7,7 @@ run, test and visually check software. Follow this page; the details are linked.
 ```
 repo   : https://github.com/Ulyanique/arena.libs
 docs   : docs/stack.md   (what works, per stack)   docs/inventory.md (what is blocked)
-verify : scripts/verify.sh (19 checks, PASS/FAIL/SKIP with reasons)
+verify : scripts/verify.sh (21 checks, PASS/FAIL/SKIP with reasons)
 ```
 
 ---
@@ -36,9 +36,10 @@ sudo scripts/install-runtimes.sh --pypi all              # Go 1.27, JRE 25, uv
 sudo scripts/install-pytools.sh --profile all            # ninja, meson, pytest, ruff, zig, ...
 ```
 
-After that you can build **C, C++, Rust, Go, Python, Node/TypeScript, Bun, Deno,
-Zig**, run GUIs on a virtual display with **OpenGL**, produce PDFs through
-PDFium, and take **screenshots of web pages** with Chromium.
+After that you can build **C, C++, Java (JDK 21), Rust, Go, Python, Node/TypeScript, Bun, Deno,
+Zig**, reverse-engineer binaries with **Ghidra 12.2** (`analyzeHeadless` using Java 25),
+run GUIs on a virtual display with **OpenGL**, produce PDFs through PDFium, and take
+**screenshots of web pages** with Chromium.
 
 ---
 
@@ -145,13 +146,15 @@ devices. Everything outside the repository is wiped between sessions.
 | Works now, no upload | Needs a bundle |
 |----------------------|----------------|
 | C, C++ (gcc 12), CMake, Make, ASan/UBSan | GTK3/Qt/wxWidgets GUI dev |
-| Rust 1.97 (rustc/cargo/clippy/fmt/libstd/wasm32) | full JDK (javac) |
-| Go 1.27 + modules via git | .NET SDK |
-| Python 3.11 (+uv, pytest, ruff) | PHP, Ruby |
-| Node 22, TypeScript, esbuild, bun, deno | gdb, strace, valgrind |
-| Zig 0.17 (`zig cc`) | jq, rg, fzf, gh, yq |
-| Chromium 158: screenshots, PDF, WebGL, console checks | cross-targets (arm/musl) |
+| Java 21 (`javac`, `java`, `jar`, `jshell`) + Java 25 JRE | .NET SDK |
+| Ghidra 12.2 (`analyzeHeadless`, `ghidraRun`, PyGhidra) | PHP, Ruby |
+| Rust 1.97 (rustc/cargo/clippy/fmt/libstd/wasm32) | cross-targets (arm/musl) |
+| Go 1.27 + modules via git | jq, rg, fzf, gh, yq |
+| Python 3.11 (+uv, pytest, ruff) | |
+| Node 22, TypeScript, esbuild, bun, deno | |
+| Zig 0.17 (`zig cc`) | |
+| Chromium 158: screenshots, PDF, WebGL, console checks | |
 | Xvfb + OpenGL 4.5 (llvmpipe), PDFium 152 | |
-| Java **runtime** (JRE 25) | |
+| `gdb`, `strace`, `ltrace`, `valgrind` | |
 
 Full table with sources: [`docs/stack.md`](docs/stack.md).

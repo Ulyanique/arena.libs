@@ -46,8 +46,15 @@ _prepend_path "$ARENA_PREFIX/stacks/go/bin"
 _prepend_path "$ARENA_PREFIX/stacks/jdk/bin"
 _prepend_path "$ARENA_PREFIX/stacks/dotnet"
 _prepend_path "$ARENA_PREFIX/stacks/php"
+_prepend_path "$ARENA_PREFIX/stacks/ghidra"
+_prepend_path "$ARENA_PREFIX/stacks/ghidra/support"
 _prepend_path "$ARENA_PREFIX/stacks/debug/bin"
 _prepend_path "$ARENA_PREFIX/stacks/devtools"
+
+if [ -d "$ARENA_PREFIX/stacks/ghidra" ]; then
+    GHIDRA_INSTALL_DIR="${GHIDRA_INSTALL_DIR:-$ARENA_PREFIX/stacks/ghidra}"
+    export GHIDRA_INSTALL_DIR
+fi
 
 if [ -d "$ARENA_PREFIX/stacks/go/bin" ] || command -v go >/dev/null 2>&1; then
     if [ -d "$ARENA_PREFIX/stacks/go/bin" ]; then
@@ -104,7 +111,7 @@ if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
     printf 'export PATH=%q\n' "$PATH"
     printf 'export ARENA_PREFIX=%q\n' "$ARENA_PREFIX"
     for _var in PDFIUM_ROOT PDFIUM_DIR CMAKE_PREFIX_PATH LD_LIBRARY_PATH \
-                JAVA_HOME GOPATH GOCACHE GOPROXY GOSUMDB GOTOOLCHAIN GOFLAGS \
+                JAVA_HOME GHIDRA_INSTALL_DIR GOPATH GOCACHE GOPROXY GOSUMDB GOTOOLCHAIN GOFLAGS \
                 ARENA_BROWSER_DIR ARENA_CHROMIUM_LIBS DISPLAY; do
         eval "_val=\${$_var:-}"
         [ -n "$_val" ] && printf 'export %s=%q\n' "$_var" "$_val"

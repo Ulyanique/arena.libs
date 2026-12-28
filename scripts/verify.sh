@@ -14,7 +14,7 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 set +e
 
-ALL_CHECKS=(c cpp cmake python node x11 pdfium rust cargo crates gl go bun deno nodetools browser zig debug display)
+ALL_CHECKS=(c cpp cmake python node x11 pdfium rust cargo crates gl go java bun deno nodetools browser zig debug ghidra display)
 declare -a ONLY_LIST=()
 KEEP=0
 JSON=0
@@ -413,6 +413,35 @@ if want go; then
     fi
 fi
 
+# --- Java (JDK) -------------------------------------------------------------
+if want java; then
+    JAVAC_BIN="$(command -v javac 2>/dev/null || echo "$ARENA_PREFIX/stacks/jdk/bin/javac")"
+    JAVA_BIN="$(command -v java 2>/dev/null || echo "$ARENA_PREFIX/stacks/jdk/bin/java")"
+    if [ ! -x "$JAVAC_BIN" ] || [ ! -x "$JAVA_BIN" ]; then
+        skip java "no javac JDK (scripts/install-runtimes.sh --vendor)"
+    else
+        jwork="$BUILD/java"
+        mkdir -p "$jwork"
+        cat > "$jwork/Hello.java" <<'JAVA'
+class Hello {
+    public static void main(String[] args) {
+        System.out.println("Java works, version=" + System.getProperty("java.version"));
+    }
+}
+JAVA
+        if run_logged "$JAVAC_BIN" -d "$jwork" "$jwork/Hello.java"; then
+            if out="$("$JAVA_BIN" -cp "$jwork" Hello 2>&1)"; then
+                printf '        %s  [%s]\n' "$out" "$("$JAVAC_BIN" -version 2>&1 | head -n1)"
+                pass java "javac + java ($("$JAVAC_BIN" -version 2>&1 | head -n1))"
+            else
+                fail java "$out"
+            fi
+        else
+            fail java "javac compilation failed (see $LOG)"
+        fi
+    fi
+fi
+
 # --- Bun --------------------------------------------------------------------
 if want bun; then
     BUN_BIN="$(command -v bun 2>/dev/null || echo "$ARENA_NODE_DIR/node_modules/.bin/bun")"
@@ -550,6 +579,31 @@ if want debug; then
         fi
     else
         fail debug "failed to compile debug fixtures (see $LOG)"
+    fi
+fi
+
+# --- Ghidra headless --------------------------------------------------------
+if want ghidra; then
+    GHIDRA_HEADLESS="$(command -v analyzeHeadless 2>/dev/null || echo "$ARENA_PREFIX/stacks/ghidra/support/analyzeHeadless")"
+    if [ ! -x "$GHIDRA_HEADLESS" ]; then
+        skip ghidra "not installed (scripts/install-runtimes.sh --vendor)"
+    elif [ ! -x "$ARENA_PREFIX/jdk/bin/java" ] && ! { have javac && [ "$(javac -version 2>&1 | sed -n 's/.* \([0-9][0-9]*\).*/\1/p' | head -n1)" -ge 25 ] 2>/dev/null; }; then
+        skip ghidra "Ghidra 12.2 needs Java 25+ (scripts/install-runtimes.sh --pypi jre)"
+    elif run_logged gcc -O0 -g -o "$BUILD/ghidra_target" "$EXAMPLES/c/hello.c" -lm; then
+        gproj="$BUILD/ghidra_proj"
+        rm -rf "$gproj" && mkdir -p "$gproj"
+        gout="$(MAXMEM=1G "$GHIDRA_HEADLESS" "$gproj" VerifyProj -import "$BUILD/ghidra_target" -deleteProject 2>&1)"
+        grc=$?
+        printf '%s\n' "$gout" >>"$LOG"
+        if [ "$grc" -eq 0 ] && grep -q 'REPORT: Analysis succeeded' <<<"$gout"; then
+            gver="$(grep -E '^application\.version=' "$ARENA_PREFIX/stacks/ghidra/Ghidra/application.properties" 2>/dev/null | cut -d= -f2 || echo "")"
+            printf '        ghidra %s headless analysis succeeded on ELF target\n' "${gver:-12.2}"
+            pass ghidra "analyzeHeadless ELF import + analysis (${gver:-12.2})"
+        else
+            fail ghidra "analyzeHeadless failed (see $LOG)"
+        fi
+    else
+        fail ghidra "failed to build target ELF for analysis (see $LOG)"
     fi
 fi
 

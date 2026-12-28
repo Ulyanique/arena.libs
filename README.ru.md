@@ -7,14 +7,14 @@
 ```console
 $ sudo ./scripts/bootstrap.sh      # поставить всё, что есть в vendor/ (или --online вместе с PyPI+npm)
 $ ./scripts/doctor.sh              # что эта VM умеет прямо сейчас
-$ ./scripts/verify.sh              # собрать и запустить все smoke-тесты (19 проверок)
+$ ./scripts/verify.sh              # собрать и запустить все smoke-тесты (21 проверка)
 ```
 
 Одна команда для всего, что VM может скачать дополнительно (PyPI + npm) — либо `sudo ./scripts/bootstrap.sh --online` / `sudo make setup`:
 
 ```console
 $ sudo scripts/provision-online.sh   # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
-$ scripts/verify.sh                  # 19 проверок: сборка, запуск, рендер, отладка, скриншот
+$ scripts/verify.sh                  # 21 проверка: сборка, запуск, рендер, отладка, реверс, скриншот
 $ scripts/resources.sh               # 2 vCPU / 3.9 ГБ / 9.2+ ГБ свободно / без GPU
 ```
 
@@ -67,7 +67,8 @@ VM arena.ai — это Debian 12 с урезанным базовым образ
 | Go | **go 1.27.5**, сборка модулей через `GOPROXY=direct` (git) | PyPI `go-bin`; точная версия — `fetch_deps.py stacks --name go` |
 | Bun / Deno / TS | **bun 1.5.0**, **deno 2.9.10**, tsc 7.1, esbuild 0.28, @swc/core, sharp | из npm: `install-node-tools.sh --profile full` |
 | Браузер | **Chromium 158** (`@sparticuz/chromium`) + puppeteer-core 26 | скриншоты, PDF, текст DOM, WebGL (SwiftShader), проверка ошибок консоли → [docs/stack.md](docs/stack.md#36-browser-based-visual-checks) |
-| Zig / Java | через wheel-пакеты PyPI: `ziglang` 0.17 (в т.ч. `zig cc`), `jdk4py` 25 (только JRE) | `scripts/install-pytools.sh --profile zig|java` |
+| Zig / Java | **Temurin JDK 21** (`javac`, `java`, `jar`, `jshell`) в `vendor/stacks/jdk/`; плюс **Java 25 JRE** (`jdk4py`) и `ziglang` 0.17 (`zig cc`) из PyPI | `bootstrap.sh` ставит JDK 21 автоматически; `install-runtimes.sh --pypi all` сохраняет Java 25 JRE для Ghidra |
+| Реверс-инжиниринг | **Ghidra 12.2** (`analyzeHeadless`, `ghidraRun`, `PyGhidra`) в `vendor/stacks/ghidra/` | требует Java 25+; `install-runtimes.sh --vendor` настраивает fallback на PyPI `jdk4py` 25 рядом с JDK 21 |
 | Виртуальный дисплей | `Xvfb` 21.1.7, `xauth`, `xdotool`, `scrot`, `x11vnc`, `xvfb-run` **и** два статических `Xvfb` без зависимостей | `display.sh --xvfb auto|system|static-glx|static-noglx` |
 | OpenGL | Mesa 22.3.6 **llvmpipe**, GL 4.5 (compatibility), GLX | только программный рендеринг; проверено `examples/gl/gl_info.c` |
 | X11 для разработки | `libX11`, `libxcb`, `libXext`, `libXrender`, `libXaw`, `libXt`, `libxkbcommon` — заголовки и библиотеки | хватает для приложений на чистом Xlib/Xaw |
@@ -83,9 +84,9 @@ VM arena.ai — это Debian 12 с урезанным базовым образ
 ```
 PASS c    PASS cpp     PASS cmake  PASS python  PASS node    PASS x11
 PASS pdfium PASS rust  PASS cargo  PASS crates  PASS gl      PASS go
-PASS bun  PASS deno    PASS nodetools PASS browser PASS zig   PASS debug
-PASS display
-19 passed, 0 failed, 0 skipped
+PASS java PASS bun     PASS deno   PASS nodetools PASS browser PASS zig
+PASS debug PASS ghidra PASS display
+21 passed, 0 failed, 0 skipped
 ```
 
 Нативный GUI на Xvfb (X11 + OpenGL 4.5 llvmpipe) и веб-страница, отрендеренная
@@ -101,10 +102,10 @@ headless-браузером — оба скриншота сделаны вну�
 arena.libs/
 ├── vendor/
 │   ├── deb/bookworm/amd64/      221 .deb (134 МБ) — замена apt
-│   ├── toolchains/              cmake, pdfium, 2 статических Xvfb, rustc 1.97.0
+│   ├── toolchains/              cmake, pdfium, 2 статических Xvfb
 │   │   └── rust-pypi/           4 колеса arena-rust-toolchain (283 МБ, офлайн Rust)
 │   ├── crates/                  архивы .crate для офлайн-сборки cargo
-│   └── stacks/                  принесённые рантаймы (Go, JDK, .NET, PHP, jq/rg/fzf/gh)
+│   └── stacks/                  jdk/ (JDK 21, 206 МБ), ghidra/ (12.2, 567 МБ) + Go/.NET/PHP/devtools
 ├── manifest/                    SHA256SUMS, packages.tsv, toolchains.tsv,
 │                                INVENTORY.md, missing-packages.txt,
 │                                base-image-packages.txt, sources.json
@@ -382,9 +383,10 @@ scripts/resources.sh --bench    # + замер CPU и диска
    вендорного пакета 208 ставятся, 13 нет (7 GTK3/WebKitGTK `-dev` + 6
    разошедшихся версий), 38 имён отсутствуют. Лечится одним прогоном
    `fetch_deps.py debs --profile cpp-gui`;
-2. **языки**: Go, Bun, Deno, Zig работают из PyPI/npm; пока нет полного JDK
-   (`jdk4py` — только JRE), .NET, Ruby, Lua, Haskell и PHP — всё это требует
-   `fetch_deps.py stacks` + бандл;
+2. **языки**: Java 21 (`javac`/`java`), Go, Bun, Deno, Zig и Rust работают;
+   пока нет .NET, Ruby, Lua, Haskell и PHP — всё это требует
+   `fetch_deps.py stacks` + бандл (Ghidra 12.2 работает поверх `jdk4py` Java 25
+   JRE; для компиляции `.java`-скриптов внутри Ghidra нужен `javac` 25);
 3. **Rust**: нет `rustdoc` (значит нет `cargo doc`), нет бинарника
    `rust-analyzer`, кросс-таргеты только `x86_64-unknown-linux-gnu` и
    `wasm32-unknown-unknown`.

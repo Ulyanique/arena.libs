@@ -55,6 +55,7 @@ install_cmake() {
     as_root mkdir -p "$ARENA_PREFIX"
     as_root rm -rf "$ARENA_PREFIX/cmake"
     as_root mv "$tmp"/cmake-*-linux-x86_64 "$ARENA_PREFIX/cmake"
+    as_root chmod -R a+rX "$ARENA_PREFIX/cmake"
     link_bin "$ARENA_PREFIX/cmake/bin/cmake" cmake
     link_bin "$ARENA_PREFIX/cmake/bin/ctest" ctest
     link_bin "$ARENA_PREFIX/cmake/bin/cpack" cpack
@@ -83,6 +84,7 @@ install_pdfium() {
         as_root mkdir -p "$ARENA_PREFIX"
         as_root rm -rf "$ARENA_PREFIX/pdfium"
         as_root mv "$tmp" "$ARENA_PREFIX/pdfium"
+        as_root chmod -R a+rX "$ARENA_PREFIX/pdfium"
         ok "extracted to $ARENA_PREFIX/pdfium"
     fi
     # Make the shared library findable without LD_LIBRARY_PATH juggling.

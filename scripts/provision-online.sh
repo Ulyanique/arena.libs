@@ -71,6 +71,6 @@ head1 "Summary"
 head1 "Next"
 cat <<EOF
   source $ARENA_PREFIX/env.sh
-  scripts/verify.sh                 # 19 checks: build, run, render, debug, screenshot
+  scripts/verify.sh                 # 21 checks: build, run, render, debug, reverse, screenshot
   docs/stack.md                     # per-stack recipes
 EOF

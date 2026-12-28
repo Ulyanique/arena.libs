@@ -43,8 +43,8 @@ Legend: ✅ works today on a fresh VM · 🟡 partial · 🔴 needs a carried-in
 | **Headless browser** | Chromium 158 (`@sparticuz/chromium`) | npm | ✅ | `install-browser.sh`, screenshots/PDF/WebGL |
 | **Visual checks** | puppeteer-core 26 | npm | ✅ | `scripts/browser.sh check --expect-text …` |
 | **Image processing** | sharp 0.35 (libvips) | npm | ✅ | `--profile image` |
-| **Java** | Temurin JRE 25 | PyPI (`jdk4py`) | 🟡 | runs jars, **no `javac`** |
-| **Java (compile)** | Temurin JDK 21 | bring it | 🔴 | `fetch_deps.py stacks --name jdk` |
+| **Java** | Temurin JDK 21 (`javac`, `java`, `jar`, `jshell`) + Temurin JRE 25 | vendored `vendor/stacks/jdk/` + PyPI (`jdk4py`) | ✅ | JDK 21 for compiling/running; JRE 25 kept at `/opt/arena/libs/jdk` for Ghidra |
+| **Ghidra** | Ghidra 12.2 (`analyzeHeadless`, `ghidraRun`, `PyGhidra`) | vendored `vendor/stacks/ghidra/` + PyPI (`jdk4py`) | ✅ | headless analysis & GUI via Java 25 (`launch.sh` auto-fallback) |
 | **Kotlin / Scala / Groovy** | — | bring it | 🔴 | need a JDK first |
 | **.NET** | — | bring it | 🔴 | `stacks --name dotnet` |
 | **PHP** | PHP 8.7 (prebuilt, Debian 12) | bring it | 🔴 | `stacks --name php` → `install-runtimes.sh --vendor` |
@@ -77,7 +77,7 @@ sudo scripts/install-pytools.sh --profile all            # ninja, meson, pytest,
 sudo scripts/install-crates.sh /path/to/project --from-arena   # offline cargo deps
 
 scripts/doctor.sh        # what can this VM do now?
-scripts/verify.sh        # 19 checks: build + run + render + debug + screenshot
+scripts/verify.sh        # 21 checks: build + run + render + debug + reverse + screenshot
 ```
 
 That covers C, C++, CMake, Rust, Go, Python, Node/TypeScript, Bun, Deno, Zig,
@@ -174,12 +174,12 @@ cat page.html | scripts/browser.sh screenshot - --out shot.png --no-animations
 
 ![Browser visual check](assets/browser-smoke.png)
 
-### 3.7 Java
+### 3.7 Java & Ghidra
 
 ```bash
-java -jar app.jar                       # JRE 25 from PyPI (jdk4py)
-jshell                                  # REPL
-# compiling needs a JDK:  py -3 tools\fetch\fetch_deps.py stacks --name jdk   (on Windows)
+javac App.java && java App              # Temurin JDK 21 (vendored in vendor/stacks/jdk/)
+jshell                                  # JDK 21 REPL
+analyzeHeadless /tmp/proj P -import ./bin -deleteProject   # Ghidra 12.2 (uses Java 25 JRE at /opt/arena/libs/jdk)
 ```
 
 ---
@@ -235,7 +235,7 @@ are the only open doors.
    shells; use `scripts/debug-core.sh [--core-out ...]` (runs `gdb -batch`).
 3. **Rust**: no `rustdoc`/`cargo doc`, no `rust-analyzer` binary, no cross targets
    beyond wasm32.
-4. **Java**: JRE only on the VM; `javac` needs the JDK bundle.
+4. **Java & Ghidra**: JDK 21 provides `javac`/`java` by default; Ghidra 12.2 requires Java 25+ and automatically uses PyPI `jdk4py` (`25.0.5.1`) at `/opt/arena/libs/jdk`. Compiling custom `.java` Ghidra scripts inside Ghidra needs a Java 25 `javac` (`PyGhidra`/built-in analyzers work without it).
 5. **Software rendering only** — no GPU, no Vulkan, no hardware video decode.
 6. **Go modules** from GitHub work; modules from vanity domains or private
    registries may not.

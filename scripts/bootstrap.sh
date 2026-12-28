@@ -113,6 +113,12 @@ if [ "$SKIP_RUST" = "0" ]; then
     fi
 fi
 
+# --- 3d. Extra vendored stacks (JDK, Ghidra, Go, .NET, PHP, devtools) --------
+if [ "$SKIP_TOOLS" = "0" ] && [ -d "$VENDOR_STACK_DIR" ] \
+   && [ -n "$(find "$VENDOR_STACK_DIR" -mindepth 2 -type f ! -name '.gitkeep' ! -name '*.md' -print -quit 2>/dev/null)" ]; then
+    "$REPO_ROOT/scripts/install-runtimes.sh" --vendor || warn "vendored stacks install had problems"
+fi
+
 # --- 4. Environment ---------------------------------------------------------
 head1 "Environment"
 PROFILE="/etc/profile.d/arena-libs.sh"

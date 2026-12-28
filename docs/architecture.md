@@ -100,7 +100,7 @@ alternatives (`a | b`), and prints the fix instead of an error code.
 ## Verify flow
 
 ```
-verify.sh (19 checks, --only / --json / --keep / --list)
+verify.sh (21 checks, --only / --json / --keep / --list)
  ├─ c          → examples/c/hello.c                 → compile + run
  ├─ cpp        → examples/cpp/hello.cpp             → compile + run
  ├─ cmake      → examples/cmake                     → configure, build, ctest
@@ -113,12 +113,14 @@ verify.sh (19 checks, --only / --json / --keep / --list)
  ├─ crates     → examples/rust-offline              → cargo build --locked --offline
  ├─ gl         → examples/gl/gl_info.c              → GLX context + llvmpipe pixel check
  ├─ go         → examples/go/hello.go               → compile + run
+ ├─ java       → Hello.java (temp fixture)          → javac + java
  ├─ bun        → examples/ts/hello.ts               → direct TS execution
  ├─ deno       → examples/ts/hello.ts               → direct TS execution
  ├─ nodetools  → examples/ts/hello.ts               → esbuild bundle + tsc --noEmit
  ├─ browser    → examples/browser/dashboard.html    → screenshot + assertions + PDF + console gate
  ├─ zig        → examples/c/hello.c                 → zig cc compile + run
  ├─ debug      → examples/debug/crash_demo.c        → gdb core dump + symbolized backtrace
+ ├─ ghidra     → examples/c/hello.c ELF             → analyzeHeadless import + analysis (Java 25)
  └─ display    → display.sh start/stop              → socket up + clean teardown
 ```
 
@@ -144,8 +146,8 @@ works without noise.
   "build_dir": "/tmp/arena-build",
   "log": "/tmp/arena-build/verify.log",
   "summary": {
-    "total": 19,
-    "passed": 19,
+    "total": 21,
+    "passed": 21,
     "failed": 0,
     "skipped": 0
   },

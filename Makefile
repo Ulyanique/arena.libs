@@ -60,7 +60,7 @@ node-tools: ## bun, deno, esbuild, tsc, sharp from npm
 
 runtimes: ## Go / JRE / uv from PyPI, plus anything in vendor/stacks
 	@$(S)/install-runtimes.sh --pypi all
-	@[ -n "$$(ls -A vendor/stacks 2>/dev/null | grep -v .gitkeep)" ] && $(S)/install-runtimes.sh --vendor || true
+	@[ -n "$$(find vendor/stacks -mindepth 2 -type f ! -name '.gitkeep' ! -name '*.md' -print -quit 2>/dev/null)" ] && $(S)/install-runtimes.sh --vendor || true
 
 stack-help: ## what this toolchain can build, per stack
 	@sed -n '1,120p' docs/stack.md

@@ -14,7 +14,8 @@ with the image.
 | **Perl** | 5.36 (base) | core only, no CPAN mirror | ⚠️ core modules |
 | **Rust** | rustc 1.97.0 + cargo + clippy + rustfmt + libstd (PyPI wheels) | rustc, cargo, `--offline` builds from vendored crates | ✅ full, minus `rustdoc` |
 | **Go** | go 1.27.5 (PyPI `go-bin`) | `go build/test`, modules via `GOPROXY=direct` (git) | ✅ full (`install-runtimes.sh --pypi go`) |
-| **Java** | JRE 25 (PyPI `jdk4py`) | `java`, no `javac` | ⚠️ runtime only; full JDK via `fetch_deps.py stacks --name jdk` |
+| **Java** | Temurin JDK 21 (`javac`, `java`) + PyPI JRE 25 (`jdk4py`) | `vendor/stacks/jdk/` (`bootstrap.sh` / `--vendor`) | ✅ full JDK 21 (`javac`/`java`/`jar`/`jshell`) |
+| **Ghidra** | Ghidra 12.2 + Java 25 (`jdk4py`) | `vendor/stacks/ghidra/` + `--pypi jre` | ✅ `analyzeHeadless`, `ghidraRun`, PyGhidra |
 | **.NET** | — | — | ⚠️ SDK needs `fetch_deps.py stacks --name dotnet` |
 | **Ruby** | — | — | ❌ not installed (no Ruby build available from the open hosts) |
 | **PHP** | — | — | ⚠️ prebuilt PHP via `fetch_deps.py stacks --name php` |

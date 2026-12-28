@@ -133,6 +133,7 @@ for t in go javac java dotnet ruby php lua zig ghc ocaml swiftc kotlinc; do
         chip "$t" "-" "MISSING"
     fi
 done
+have javac && CAP[build_java]=ok || { have java && CAP[build_java]=partial || CAP[build_java]=no; }
 
 # --- JS/TS toolchain --------------------------------------------------------
 if [ -d "$ARENA_NODE_DIR/node_modules/.bin" ]; then
@@ -212,10 +213,19 @@ fi
 # --- debug / test -----------------------------------------------------------
 head1 "Debugging and testing"
 for t in gdb lldb strace ltrace valgrind perf addr2line readelf objdump ldd file \
-         make patch diff python3 pytest sqlite3 fzf jq tree ripgrep; do
+         make patch diff python3 pytest sqlite3 fzf jq tree ripgrep analyzeHeadless ghidraRun; do
     if have "$t"; then chip "$t" "$(command -v "$t")" "ok"; else chip "$t" "-" "MISSING"; fi
 done
 have gdb && CAP[debugger]=ok || CAP[debugger]=no
+if have analyzeHeadless; then
+    if [ -x "$ARENA_PREFIX/jdk/bin/java" ] || (have javac && [ "$(javac -version 2>&1 | sed -n 's/.* \([0-9][0-9]*\).*/\1/p' | head -n1)" -ge 25 ] 2>/dev/null); then
+        CAP[ghidra]=ok
+    else
+        CAP[ghidra]=partial
+    fi
+else
+    CAP[ghidra]=no
+fi
 
 # --- vendored set -----------------------------------------------------------
 head1 "Vendored package set"
@@ -281,6 +291,7 @@ verdict "compile C"           "${CAP[build_c]:-no}"
 verdict "compile C++"         "${CAP[build_cpp]:-no}"
 verdict "CMake projects"      "${CAP[build_cmake]:-no}" "$([ "${CAP[build_cmake]:-no}" = no ] && echo 'run scripts/install-toolchains.sh')"
 verdict "compile Go"          "$(have go && echo ok || echo no)" "$(have go || echo 'scripts/install-runtimes.sh --pypi go')"
+verdict "compile Java"        "${CAP[build_java]:-no}" "$([ "${CAP[build_java]:-no}" = partial ] && echo 'JRE only: run install-runtimes.sh --vendor')"
 verdict "compile Rust"        "${CAP[build_rust]:-no}"  "$([ "${CAP[build_rust]:-no}" = partial ] && echo 'libstd missing: only no_std works')"
 verdict "run Python"          "$(have python3 && echo ok || echo no)"
 verdict "run Node.js"         "$(have node && echo ok || echo no)"
@@ -289,6 +300,7 @@ verdict "OpenGL rendering"    "${CAP[opengl]:-no}"  "$([ "${CAP[opengl]:-no}" = 
 verdict "web visual checks"   "${CAP[browser]:-no}" "$([ "${CAP[browser]:-no}" != ok ] && echo 'scripts/install-browser.sh')"
 verdict "screenshots"         "${CAP[screenshots]:-no}"
 verdict "debug with gdb"      "${CAP[debugger]:-no}" "$([ "${CAP[debugger]:-no}" = no ] && echo 'fetch_deps.py debs --profile debug')"
+verdict "Ghidra headless"     "${CAP[ghidra]:-no}" "$([ "${CAP[ghidra]:-no}" = partial ] && echo 'needs Java 25+ (install-runtimes.sh --pypi jre)')"
 
 cat >&2 <<EOF
 
@@ -303,10 +315,11 @@ import json
 print(json.dumps({
     "prefix": "$ARENA_PREFIX",
     "capabilities": {"build_c": "${CAP[build_c]:-no}", "build_cpp": "${CAP[build_cpp]:-no}",
-                     "build_cmake": "${CAP[build_cmake]:-no}", "build_rust": "${CAP[build_rust]:-no}",
-                     "opengl": "${CAP[opengl]:-no}", "browser": "${CAP[browser]:-no}",
-                     "display": "${CAP[display]:-no}", "screenshots": "${CAP[screenshots]:-no}",
-                     "debugger": "${CAP[debugger]:-no}"},
+                     "build_cmake": "${CAP[build_cmake]:-no}", "build_java": "${CAP[build_java]:-no}",
+                     "build_rust": "${CAP[build_rust]:-no}", "opengl": "${CAP[opengl]:-no}",
+                     "browser": "${CAP[browser]:-no}", "display": "${CAP[display]:-no}",
+                     "screenshots": "${CAP[screenshots]:-no}", "debugger": "${CAP[debugger]:-no}",
+                     "ghidra": "${CAP[ghidra]:-no}"},
 }, indent=2))
 PY
 fi

@@ -103,7 +103,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
-            build-essential git curl ca-certificates sudo python3 python3-venv xz-utils procps
+            build-essential git curl ca-certificates sudo python3 python3-venv xz-utils procps unzip
 
       - name: doctor before provisioning
         run: scripts/doctor.sh --json | tee /tmp/doctor-before.json || true
@@ -121,7 +121,7 @@ jobs:
           d = json.load(sys.stdin)
           assert d["schema_version"] == 1
           assert isinstance(d["ok"], bool) and d["ok"]
-          assert d["summary"]["total"] == len(d["checks"]) == 19
+          assert d["summary"]["total"] == len(d["checks"]) == 21
           print("verify --json:", d["summary"])
           PY
 
@@ -133,7 +133,7 @@ jobs:
           import json, sys
           d = json.load(sys.stdin)
           assert d["schema_version"] == 1
-          assert d["ok"] and d["summary"]["total"] == len(d["checks"]) == 19
+          assert d["ok"] and d["summary"]["total"] == len(d["checks"]) == 21
           print("verify (post-online):", d["summary"])
           PY
 

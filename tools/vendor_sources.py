@@ -32,6 +32,7 @@ VENDOR = REPO_ROOT / "vendor"
 DEB_DIR = VENDOR / "deb" / "bookworm" / "amd64"
 TOOLCHAIN_DIR = VENDOR / "toolchains"
 CRATE_DIR = VENDOR / "crates"
+STACK_DIR = VENDOR / "stacks"
 SOURCES_JSON = REPO_ROOT / "manifest" / "sources.json"
 
 DEBIAN_POOL = "https://deb.debian.org/debian"
@@ -43,6 +44,8 @@ TOOLCHAIN_URLS = {
     "xvfb-static-glx-": "built by Ulyanique/arena.libs (see docs/virtual-display.md)",
     "xvfb-static-no-glx-": "built by Ulyanique/arena.libs (see docs/virtual-display.md)",
     "arena_rust_toolchain": "https://pypi.org/project/arena-rust-toolchain/{version}/",
+    "ghidra_": "https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build",
+    "jdk-21": "https://github.com/adoptium/temurin21-binaries/releases",
 }
 
 
@@ -137,11 +140,20 @@ def main(argv=None) -> int:
         except json.JSONDecodeError:
             data = {}
 
+    scan_dirs = [
+        (DEB_DIR, deb_entry),
+        (CRATE_DIR, crate_entry),
+        (TOOLCHAIN_DIR, toolchain_entry),
+        (TOOLCHAIN_DIR / "rust-pypi", toolchain_entry),
+    ]
+    if STACK_DIR.is_dir():
+        for sub in sorted(STACK_DIR.iterdir()):
+            if sub.is_dir():
+                scan_dirs.append((sub, toolchain_entry))
+
     present: set[str] = set()
     added, missing = [], []
-    for directory, builder in ((DEB_DIR, deb_entry), (CRATE_DIR, crate_entry),
-                               (TOOLCHAIN_DIR, toolchain_entry),
-                               (TOOLCHAIN_DIR / "rust-pypi", toolchain_entry)):
+    for directory, builder in scan_dirs:
         if not directory.is_dir():
             continue
         for path in sorted(directory.iterdir()):

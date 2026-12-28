@@ -7,14 +7,14 @@ software on a machine that cannot reach the Debian mirrors.
 ```console
 $ sudo ./scripts/bootstrap.sh      # install everything that is vendored (add --online for PyPI+npm too)
 $ ./scripts/doctor.sh              # what can this VM do right now?
-$ ./scripts/verify.sh              # build + run every smoke test (19 checks)
+$ ./scripts/verify.sh              # build + run every smoke test (21 checks)
 ```
 
 One command for everything extra the VM can reach (PyPI + npm) — or pass `--online` to `bootstrap.sh` / run `sudo make setup`:
 
 ```console
 $ sudo scripts/provision-online.sh   # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
-$ scripts/verify.sh                  # 19 checks: build, run, render, debug, screenshot
+$ scripts/verify.sh                  # 21 checks: build, run, render, debug, reverse, screenshot
 $ scripts/resources.sh               # 2 vCPU / 3.9 GB / 9.2+ GB free / no GPU
 ```
 
@@ -63,7 +63,8 @@ normal user with `sudo`.
 | Go | **go 1.27.5**, module builds via `GOPROXY=direct` (git) | PyPI `go-bin`; pinned versions via `fetch_deps.py stacks --name go` |
 | Bun / Deno / TS | **bun 1.5.0**, **deno 2.9.10**, tsc 7.1, esbuild 0.28, @swc/core, sharp | from the npm registry; `scripts/install-node-tools.sh --profile full` |
 | Headless browser | **Chromium 158** (`@sparticuz/chromium`) + puppeteer-core 26 | screenshots, PDF, DOM text, WebGL (SwiftShader), console-error gates → [docs/stack.md](docs/stack.md#36-browser-based-visual-checks) |
-| Zig / Java | via PyPI wheels: `ziglang` 0.17 (also `zig cc`), `jdk4py` 25 (JRE only, no `javac`) | `scripts/install-pytools.sh --profile zig` / `install-runtimes.sh --pypi all` |
+| Zig / Java | **Temurin JDK 21** (`javac`, `java`, `jar`, `jshell`) vendored in `vendor/stacks/jdk/`; plus **Java 25 JRE** (`jdk4py`) and **ziglang** 0.17 (`zig cc`) from PyPI | `bootstrap.sh` installs JDK 21 automatically; `install-runtimes.sh --pypi all` keeps Java 25 JRE for Ghidra |
+| Reverse engineering | **Ghidra 12.2** (`analyzeHeadless`, `ghidraRun`, `PyGhidra`) vendored in `vendor/stacks/ghidra/` | requires Java 25+; `install-runtimes.sh --vendor` wires fallback to PyPI `jdk4py` 25 cleanly alongside JDK 21 |
 | Virtual display | `Xvfb` 21.1.7, `xauth`, `xdotool`, `scrot`, `x11vnc`, `xvfb-run` **and** two dependency-free static `Xvfb` builds | `display.sh --xvfb auto|system|static-glx|static-noglx` |
 | OpenGL | Mesa 22.3.6 **llvmpipe**, GL 4.5 compatibility, GLX | software rendering only; verified with `examples/gl/gl_info.c` |
 | X11 development | `libX11`, `libxcb`, `libXext`, `libXrender`, `libXaw`, `libXt`, `libxkbcommon` headers + libs | enough for hand-written Xlib/Xaw applications |
@@ -79,9 +80,9 @@ Verified end-to-end by `scripts/verify.sh` on a fresh VM:
 ```
 PASS c    PASS cpp     PASS cmake  PASS python  PASS node    PASS x11
 PASS pdfium PASS rust  PASS cargo  PASS crates  PASS gl      PASS go
-PASS bun  PASS deno    PASS nodetools PASS browser PASS zig   PASS debug
-PASS display
-19 passed, 0 failed, 0 skipped
+PASS java PASS bun     PASS deno   PASS nodetools PASS browser PASS zig
+PASS debug PASS ghidra PASS display
+21 passed, 0 failed, 0 skipped
 ```
 
 Native GUI on Xvfb (X11 + OpenGL 4.5 llvmpipe) and a web page rendered by the
@@ -97,14 +98,14 @@ headless browser — both produced inside the VM:
 arena.libs/
 ├── vendor/
 │   ├── deb/bookworm/amd64/      221 .deb files (134 MB) - the offline apt replacement
-│   ├── toolchains/              cmake, pdfium, static Xvfb x2, rustc 1.97.0
+│   ├── toolchains/              cmake, pdfium, static Xvfb x2
 │   │   └── rust-pypi/           the 4 arena-rust-toolchain wheels (283 MB, offline Rust)
 │   ├── crates/                  .crate archives for offline cargo builds
-│   └── stacks/                  carried-in runtimes (Go, JDK, .NET, PHP, jq/rg/fzf/gh)
+│   └── stacks/                  jdk/ (JDK 21, 206 MB), ghidra/ (12.2, 567 MB) + Go/.NET/PHP/devtools slots
 ├── manifest/
-│   ├── SHA256SUMS               checksums of every vendored byte
+│   ├── SHA256SUMS               checksums of every vendored byte (240 entries)
 │   ├── packages.tsv             package/version/size/sha256/depends inventory
-│   ├── toolchains.tsv           toolchain inventory
+│   ├── toolchains.tsv           toolchain and stack archive inventory (17 artifacts)
 │   ├── INVENTORY.md             human summary
 │   ├── base-image-packages.txt  the 273 packages a vanilla VM already has
 │   ├── sources.json             provenance of every fetched file (URL + sha256)
@@ -427,9 +428,12 @@ See [docs/inventory.md](docs/inventory.md) for the measured state,
   221 vendored packages cannot install in `--strict` mode (7 GTK3/WebKitGTK
   `-dev` + 6 drifted `-dev`/mesa pins), 38 names are missing. One
   `fetch_deps.py debs --profile cpp-gui` run closes the GUI chain.
-- **Languages**: Go, Bun, Deno, Zig all work from PyPI/npm; still missing are a
-  full JDK (`jdk4py` is a JRE), .NET, Ruby, Lua, Haskell and PHP — all need
-  `fetch_deps.py stacks` + a bundle.
+- **Languages**: Java 21 (`javac`/`java`), Go, Bun, Deno, Zig, and Rust all work;
+  still missing are .NET, Ruby, Lua, Haskell, and PHP — all need
+  `fetch_deps.py stacks` + a bundle. (Note: Ghidra 12.2 runs headless analysis
+  and GUI via PyPI `jdk4py` Java 25 JRE; compiling custom `.java` Ghidra
+  scripts inside Ghidra requires Java 25 `javac`, whereas Python/built-in
+  analyzers work out of the box.)
 - **Rust**: no `rustdoc` (no `cargo doc`), no `rust-analyzer` binary, no
   cross-targets beyond `x86_64-unknown-linux-gnu` and `wasm32-unknown-unknown`.
 

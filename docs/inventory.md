@@ -13,7 +13,7 @@ a separate subject: they are measured in [limits.md](limits.md), because no
 ```bash
 scripts/resources.sh                   # cpu, RAM, disk, GPU, KVM, ulimits
 scripts/doctor.sh                      # the whole matrix, live
-scripts/verify.sh                      # 19 build/run/render/debug checks, PASS/FAIL/SKIP
+scripts/verify.sh                      # 21 build/run/render/debug/reverse checks, PASS/FAIL/SKIP
 python3 tools/fetch/fetch_deps.py doctor   # reachability, from the fetcher's view
 python3 tools/vendor-audit.py          # is the vendored .deb set complete?
 ```
@@ -46,7 +46,7 @@ this repository must be carried in from a machine that is not restricted.** The
 
 ## 2. Capabilities: what you can actually do right now
 
-From `scripts/verify.sh` (19 checks, all green at the time of writing) and
+From `scripts/verify.sh` (21 checks, all green at the time of writing) and
 `scripts/doctor.sh`.
 
 | Capability | Status | Version / evidence |
@@ -70,7 +70,8 @@ From `scripts/verify.sh` (19 checks, all green at the time of writing) and
 | PDF rendering | **yes** | PDFium 152.0.7947.0 |
 | Non-Latin UI text | **yes** | `xfonts-base`, `xfonts-utils`, `fonts-urw-base35`, `fonts-dejavu-core` + `libfreetype` all vendored |
 | Run Go | **yes** | `install-runtimes.sh --pypi go`; `GOPROXY=direct` clones modules from GitHub |
-| Run Java/Kotlin | **partial** | `jdk4py` from PyPI = JRE 25 only (no `javac`); full JDK needs a bundle |
+| Run/compile Java | **yes** | Temurin **JDK 21** (`javac`, `java`, `jar`, `jshell`) vendored in `vendor/stacks/jdk/`; PyPI `jdk4py` JRE 25 coexists at `/opt/arena/libs/jdk` |
+| Reverse engineer (Ghidra) | **yes** | **Ghidra 12.2** (`analyzeHeadless`, `ghidraRun`, `PyGhidra`) vendored in `vendor/stacks/ghidra/`; auto-uses Java 25 JRE (`jdk4py`) |
 | Run .NET / PHP / Ruby | **no** | all need a carried-in toolchain (`fetch_deps.py stacks`) |
 | Debug with gdb | **yes** | `gdb` 13.1 (+ `libc6-dbg`), `strace`, `ltrace`, `valgrind`, `file` vendored; `scripts/debug-core.sh` extracts backtraces without a PTY |
 | GTK3 / WebKitGTK development | **partial** | 208/221 vendored `.deb`s install cleanly; 13 blocked (7 GTK3/WebKitGTK `-dev` + 6 drifted `-dev`/mesa pins) — see §3 |

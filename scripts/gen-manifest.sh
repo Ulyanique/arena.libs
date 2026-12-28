@@ -67,7 +67,8 @@ ok "$(($(wc -l < "$MANIFEST_DIR/packages.tsv") - 1)) packages -> manifest/packag
 {
     printf 'file\tkind\tversion\tsize_bytes\tsha256\tdescription\n'
     while IFS= read -r art; do
-        rel="${art#"$VENDOR_TOOLCHAIN_DIR/"}"
+        rel="${art#"$REPO_ROOT/vendor/"}"
+        rel="${rel#toolchains/}"
         case "$rel" in
             cmake-*)  kind="cmake";  ver="$(echo "$rel" | sed -E 's/^cmake-([0-9.]+)-.*/\1/')"
                       desc="Official CMake binary distribution (cmake, ctest, cpack)" ;;
@@ -83,11 +84,19 @@ ok "$(($(wc -l < "$MANIFEST_DIR/packages.tsv") - 1)) packages -> manifest/packag
                       desc="Rust toolchain + cargo + libstd + clippy + rustfmt + wasm32 (PyPI wheel)" ;;
             xvfb-static-*) kind="xvfb"; ver="-"
                       desc="Self-contained static Xvfb binary" ;;
+            stacks/jdk/*)
+                      kind="jdk"
+                      ver="$(basename "$rel" | sed -E 's/^jdk-([0-9.+]+)\.zip.*/\1/')"
+                      desc="Temurin JDK split archive (javac, java, jar, jshell)" ;;
+            stacks/ghidra/*)
+                      kind="ghidra"
+                      ver="$(basename "$rel" | sed -E 's/^ghidra_([0-9.]+)_.*/\1/')"
+                      desc="Ghidra reverse-engineering suite split archive (requires Java 25+)" ;;
             *)        kind="other";  ver="-"; desc="" ;;
         esac
         printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$rel" "$kind" "$ver" \
             "$(stat -c%s "$art")" "$(sha256sum "$art" | cut -d' ' -f1)" "$desc"
-    done < <(find "$VENDOR_TOOLCHAIN_DIR" -type f ! -name '.gitkeep' ! -name '*.md' | sort)
+    done < <(find "$VENDOR_TOOLCHAIN_DIR" "$VENDOR_STACK_DIR" -type f ! -name '.gitkeep' ! -name '*.md' | sort)
 } > "$MANIFEST_DIR/toolchains.tsv"
 ok "$(($(wc -l < "$MANIFEST_DIR/toolchains.tsv") - 1)) artifacts -> manifest/toolchains.tsv"
 
