@@ -25,7 +25,7 @@ Legend: ✅ works today on a fresh VM · 🟡 partial · 🔴 needs a carried-in
 | **Ninja / Meson** | ninja 1.13, meson 1.13 | PyPI | ✅ | `install-pytools.sh` |
 | **OpenGL (C/C++)** | Mesa 22.3.6 llvmpipe | vendored `.deb` | ✅ | GL 4.5 compat, GLX, software only |
 | **X11 / Xlib / Xaw** | libX11 1.8, libxcb 1.15 … | vendored `.deb` | ✅ | `pkg-config --cflags x11` |
-| **GTK3 / WebKitGTK** | — | vendored (incomplete) | 🟡 | 7 GTK3/WebKitGTK `-dev` pkgs blocked (38 missing names) → `fetch_deps.py debs --profile cpp-gui` |
+| **GTK3 / WebKitGTK** | GTK 3.24, Cairo, Pango, WebKitGTK 4.1 | vendored (`cpp-gui` + `tauri`) | 🟡 | 438/439 install cleanly; only `libnghttp2-dev` left for `libsoup-3.0-dev` |
 | **Qt5/6, wxWidgets, FLTK** | — | bring it | 🔴 | `debs --add qtbase5-dev` etc. |
 | **Rust** | rustc 1.97 + cargo + clippy + rustfmt | PyPI wheels | ✅ | `scripts/install-rust.sh --source pypi` |
 | **Rust crates** | `.crate` archives | arena.crates / bundle | ✅ | `install-crates.sh` → `cargo build --locked --offline` |
@@ -228,9 +228,10 @@ are the only open doors.
 
 ## 5. Known limits
 
-1. **No GTK3/WebKitGTK `-dev` closure yet** — the display works (2D + OpenGL +
-   `x11vnc`/`xdotool`/`scrot`), GTK3/WebKit `-dev` is 38 packages short. One
-   `fetch_deps.py debs --profile cpp-gui` closes it.
+1. **One `--strict` dep left (`libnghttp2-dev`)** — GTK3 3.24, Cairo, Pango,
+   WebKitGTK 4.1, and 2D/OpenGL/`x11vnc`/`xdotool`/`scrot` are all vendored and
+   work (438/439 installable, 0 drift). One `fetch_deps.py debs --profile tauri`
+   run fetches `libnghttp2-dev` and `libssl-dev` from `debian-security`.
 2. **Interactive `gdb` needs a PTY** — `gdb`, `strace`, `ltrace`, `valgrind`,
    and `file` are vendored and work, and `ulimit -Hc` is `0` in sandboxed
    shells; use `scripts/debug-core.sh [--core-out ...]` (runs `gdb -batch`).

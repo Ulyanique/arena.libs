@@ -120,6 +120,18 @@ assert not va.version_ok("1.2.13", ">>", "1.2.13")
 assert va.version_ok("1.2.13", "<<", "1.2.14")
 groups = va.parse_dep_groups("foo (>= 1.0) | bar:any (<< 2.0), baz:native")
 assert groups == [[("foo", ">=", "1.0"), ("bar", "<<", "2.0")], [("baz", "", "")]]
+pkg = va.Package.__new__(va.Package)
+pkg.name, pkg.version, pkg.file, pkg.path = "libgirepository-1.0-1", "1.74.0-3", "x.deb", sys.argv[1]
+pkg.arch, pkg.depends = "amd64", []
+pkg.provides = []
+import re
+for prov in "libgirepository-1.0-1-with-libffi8 (= 1.74.0-3), altprov".split(","):
+    m = re.match(r"^([^\s(=]+)\s*(?:\(\s*=\s*([^)]+?)\s*\))?$", prov.strip())
+    if m:
+        pkg.provides.append((m.group(1), m.group(2) or pkg.version))
+assert pkg.provides == [("libgirepository-1.0-1-with-libffi8", "1.74.0-3"), ("altprov", "1.74.0-3")]
+res = va.audit([pkg])
+assert res["vendor_total"] == 1
 PY
 }
 check "vendor-audit.py version & dependency clause parser" test_vendor_audit_logic

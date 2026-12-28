@@ -148,11 +148,14 @@ class Package:
         self.version = dpkg_deb_field(path, "Version")
         self.arch = dpkg_deb_field(path, "Architecture")
         self.depends = parse_dep_groups(dpkg_deb_field(path, "Pre-Depends") + "," + dpkg_deb_field(path, "Depends"))
-        self.provides = [
-            p.strip().partition("=")[0].strip()
-            for p in dpkg_deb_field(path, "Provides").split(",")
-            if p.strip()
-        ]
+        self.provides: list[tuple[str, str]] = []
+        for prov in dpkg_deb_field(path, "Provides").split(","):
+            prov = prov.strip()
+            if not prov:
+                continue
+            m = re.match(r"^([^\s(=]+)\s*(?:\(\s*=\s*([^)]+?)\s*\))?$", prov)
+            if m:
+                self.provides.append((m.group(1), (m.group(2) or self.version)))
 
     def __repr__(self) -> str:
         return f"{self.name}={self.version}"
@@ -188,18 +191,20 @@ def audit(packages: list[Package]) -> dict:
     installed = installed_index()
     chosen, superseded = select_versions(packages)
 
-    provided_by_vendor = dict(chosen)
+    provided_by_vendor: dict[str, tuple[Package, str]] = {
+        name: (pkg, pkg.version) for name, pkg in chosen.items()
+    }
     for pkg in chosen.values():
-        for prov in pkg.provides:
-            provided_by_vendor.setdefault(prov, pkg)
+        for prov, pver in pkg.provides:
+            provided_by_vendor.setdefault(prov, (pkg, pver))
 
     def classify(name: str, op: str, ver: str) -> tuple[str, str | None]:
         """ok (installed) | vendor (vendor set provides it) | drift | missing."""
         have = installed.get(name, [])
         if any(version_ok(v, op, ver) for v, _ in have):
             return "ok", None
-        vpkg = provided_by_vendor.get(name)
-        if vpkg is not None and version_ok(vpkg.version, op, ver):
+        vp = provided_by_vendor.get(name)
+        if vp is not None and version_ok(vp[1], op, ver):
             return "vendor", None
         if have:
             return "drift", ", ".join(sorted({v for v, _ in have if v}))
@@ -262,7 +267,7 @@ def audit(packages: list[Package]) -> dict:
                         ok = True
                         break
                     cand = provided_by_vendor.get(name)
-                    if cand is not None and version_ok(cand.version, op, ver):
+                    if cand is not None and version_ok(cand[1], op, ver):
                         ok = True
                         break
                 if not ok:
@@ -275,7 +280,10 @@ def audit(packages: list[Package]) -> dict:
 
     # Topological install order over the installable set.
     order: list[str] = []
-    by_name = {p.name: p for p in installable}
+    by_name: dict[str, Package] = {p.name: p for p in installable}
+    for p in installable:
+        for prov, _ in p.provides:
+            by_name.setdefault(prov, p)
     seen: set[str] = set()
     visiting: set[str] = set()
 

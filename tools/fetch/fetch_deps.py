@@ -713,10 +713,17 @@ def cmd_debs(args) -> int:
 
 
 def _pool_base(args, stanza: Stanza) -> str:
+    origin = stanza.get("_origin", "")
+    if "/dists/" in origin:
+        return origin.split("/dists/", 1)[0]
     preset = args.mirror
+    is_security = stanza.filename.startswith("pool/updates/") or "-security" in origin
     if preset in MIRROR_PRESETS:
-        return MIRROR_PRESETS[preset]
-    return preset.rstrip("/")
+        return SECURITY_PRESETS[preset] if is_security else MIRROR_PRESETS[preset]
+    base = preset.rstrip("/")
+    if is_security and "/debian" in base and "/debian-security" not in base:
+        return base.replace("/debian", "/debian-security")
+    return base
 
 
 def cmd_rust(args) -> int:
@@ -1610,6 +1617,21 @@ def cmd_selftest(args) -> int:
     check("default profile expands cleanly without duplicates",
           "gdb" in default_roots and "libx11-dev" in default_roots
           and len(default_roots) == len(set(default_roots)))
+
+    sec_stanza = Stanza({
+        "Package": "libssl-dev",
+        "Filename": "pool/updates/main/o/openssl/libssl-dev_3.0.20-1~deb12u2_amd64.deb",
+        "_origin": f"{SECURITY_PRESETS['snapshot']}/dists/bookworm-security/main/binary-amd64/Packages.xz",
+    })
+    main_stanza = Stanza({
+        "Package": "libgtk-3-dev",
+        "Filename": "pool/main/g/gtk+3.0/libgtk-3-dev_3.24.38-2~deb12u3_amd64.deb",
+        "_origin": f"{MIRROR_PRESETS['snapshot']}/dists/bookworm/main/binary-amd64/Packages.xz",
+    })
+    fake_args = argparse.Namespace(mirror="snapshot")
+    check("_pool_base routes security updates to debian-security",
+          _pool_base(fake_args, sec_stanza) == SECURITY_PRESETS["snapshot"]
+          and _pool_base(fake_args, main_stanza) == MIRROR_PRESETS["snapshot"])
 
     failed = [name for name, ok in checks if not ok]
     print()

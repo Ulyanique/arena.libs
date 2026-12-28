@@ -74,7 +74,7 @@ From `scripts/verify.sh` (22 checks, all green at the time of writing) and
 | Reverse engineer (Ghidra) | **yes** | **Ghidra 12.2** (`analyzeHeadless`, `ghidraRun`, `PyGhidra`) vendored in `vendor/stacks/ghidra/`; auto-uses Java 25 JRE (`jdk4py`) |
 | Run .NET / PHP / Ruby | **no** | all need a carried-in toolchain (`fetch_deps.py stacks`) |
 | Debug with gdb | **yes** | `gdb` 13.1 (+ `libc6-dbg`), `strace`, `ltrace`, `valgrind`, `file` vendored; `scripts/debug-core.sh` extracts backtraces without a PTY |
-| GTK3 / WebKitGTK development | **partial** | 208/221 vendored `.deb`s install cleanly; 13 blocked (7 GTK3/WebKitGTK `-dev` + 6 drifted `-dev`/mesa pins) — see §3 |
+| GTK3 / WebKitGTK development | **yes (438/439)** | GTK3 3.24, Cairo, Pango, GDK-Pixbuf, Adwaita, WebKitGTK 4.1 vendored & link cleanly; only `libnghttp2-dev` blocks `libsoup-3.0-dev` in `--strict` — see §3 |
 
 `SKIP` in `verify.sh` is not a failure: it means the toolchain is absent and the
 check reported why.
@@ -97,13 +97,14 @@ fetcher. Per-stack recipes: [stack.md](stack.md).
 ## 3. The vendored set, exactly
 
 ```
-vendor/deb/bookworm/amd64/   221 .deb files, 134 MB
+vendor/deb/bookworm/amd64/   439 .deb files, 249 MB
 vendor/toolchains/           8 files (incl. 4 rust-pypi wheels), 376 MB
   cmake-3.31.12-linux-x86_64.tar.gz
   pdfium-linux-x64.tgz                     (152.0.7947.0)
   rust-pypi/arena_rust_toolchain*.whl      (4 wheels, 283 MB — offline Rust + wasm32)
   xvfb-static-glx-llvmpipe-linux-x86_64.tar.gz   (34 MB, self-contained, GLX)
   xvfb-static-no-glx-linux-x86_64.tar.gz         (4 MB, self-contained, no GLX)
+vendor/stacks/               9 split zip parts (738 MB — Temurin JDK 21 + Ghidra 12.2)
 vendor/crates/               .crate archives for offline cargo builds
 ```
 
@@ -111,35 +112,21 @@ Audit of that `.deb` set (`python3 tools/vendor-audit.py`):
 
 | | count |
 |---|---|
-| vendored packages | 221 |
-| installable as-is | **208** |
-| not installable (unmet dependency) | **13** |
-| package names still missing from the VM | 38 |
-| version drift vs. installed libs | 7 (`libglapi-mesa`, `liblzma5`, `librsvg2-2`, `libssl3`, `libxi6`, `libzstd1`, `zlib1g`) |
+| vendored packages | 439 |
+| installable as-is | **438** |
+| not installable (unmet dependency) | **1** (`libsoup-3.0-dev`) |
+| package names still missing from the VM | 1 (`libnghttp2-dev`, plus `libssl-dev` in `tauri`) |
+| version drift vs. installed libs | **0** |
 
-The 13 that cannot install cleanly in `--strict` mode yet:
-
-| package | blocked by |
-|---------|-----------|
-| `libgtk-3-dev`, `libglib2.0-dev`, `librsvg2-dev`, `libsoup-3.0-dev` | the atk/cairo/pango/gdk-pixbuf/epoxy/ffi/mount/pcre2 `-dev` & runtime chain |
-| `libwebkit2gtk-4.1-dev`, `libjavascriptcoregtk-4.1-dev`, `libayatana-appindicator3-dev` | `gir1.2-*` typelibs and WebKit runtime libs |
-| `libegl-mesa0`, `liblzma-dev`, `libssl-dev`, `libxi-dev`, `libzstd-dev`, `zlib1g-dev` | exact-version pins that drifted from the installed runtime libs |
-
-Those 7 GTK3/WebKitGTK gaps are 38 missing files. Fetch them in one command
-on a machine with Debian access:
+The single remaining `--strict` gap is `libnghttp2-dev` (plus `libssl-dev`),
+both from `bookworm-security` (`pool/updates/`). Fetch them after pulling the
+`_pool_base` security-routing fix in `tools/fetch/fetch_deps.py`:
 
 ```powershell
-py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui --dry-run
-py -3 tools\fetch\fetch_deps.py debs --profile cpp-gui
+py -3 tools\fetch\fetch_deps.py debs --profile tauri
 ```
 
-Then `python3 tools/vendor-audit.py` should report `0 not installable`.
-
-> Why the version drift matters: `libzstd-dev 1.5.4+dfsg2-5+deb12u1` demands
-> exactly `libzstd1` of the same version, but the base image ships
-> `1.5.4+dfsg2-5`. The fetcher resolves against the same snapshot the VM's
-> `sources.list` points at, which keeps pins aligned; if it still drifts, install
-> the matching runtime pair together.
+Then `python3 tools/vendor-audit.py` reports `0 not installable`.
 
 ---
 
@@ -150,7 +137,7 @@ Then `python3 tools/vendor-audit.py` should report `0 not installable`.
 | Compilers, Node, Python, Perl, ImageMagick | base image | already there |
 | CMake 3.31.12 | Kitware release tarball, vendored | `deb.debian.org` blocked |
 | PDFium 152 | Chrome-for-Testing era binary, vendored | not packaged in Debian at all |
-| Xvfb + X11 libs | 221 vendored `.deb`s, `dpkg -i` (graceful on the 13 GTK3/drifted tail) | mirror blocked |
+| Xvfb + X11 libs | 439 vendored `.deb`s (`dpkg -i`, incl. GTK3/WebKitGTK; `libnghttp2-dev` left for `--strict`) | mirror blocked |
 | OpenGL (llvmpipe) | `libgl1`, `libglx-mesa0`, `libglapi-mesa`, `libgl1-mesa-dri`, `libdrm2`, `llvm15` from the vendor set | mirror blocked |
 | Dependency-free X server | `xvfb-static-*` archives (single static binary) | survives a VM with *no* packages installed at all |
 | Rust 1.97.0 | `vendor/toolchains/rust-pypi/` wheels (283 MB, also on PyPI) | `static.rust-lang.org` + `rustup` blocked |
@@ -186,7 +173,7 @@ a machine that is not restricted.
 The numbers here are generated, not written by hand:
 
 ```bash
-make audit        # 221 / 208 / 13 and the missing-name list
+make audit        # 439 / 438 / 1 and the missing-name list
 make manifest     # manifest/INVENTORY.md + SHA256SUMS
 make verify       # the capability table in §2
 make doctor       # network + capability verdict, live

@@ -101,7 +101,7 @@ headless-браузером — оба скриншота сделаны вну�
 ```
 arena.libs/
 ├── vendor/
-│   ├── deb/bookworm/amd64/      221 .deb (134 МБ) — замена apt
+│   ├── deb/bookworm/amd64/      439 .deb (249 МБ) — замена apt (вкл. GTK3 и WebKitGTK 4.1)
 │   ├── toolchains/              cmake, pdfium, 2 статических Xvfb
 │   │   └── rust-pypi/           4 колеса arena-rust-toolchain (283 МБ, офлайн Rust)
 │   ├── crates/                  архивы .crate для офлайн-сборки cargo
@@ -381,10 +381,10 @@ scripts/resources.sh --bench    # + замер CPU и диска
 Замеры — в [docs/inventory.md](docs/inventory.md), приоритеты — в
 [docs/roadmap.md](docs/roadmap.md). Кратко:
 
-1. **GUI-тулкиты**: цепочка `-dev` для GTK3/WebKitGTK неполная — из 221
-   вендорного пакета 208 ставятся, 13 нет (7 GTK3/WebKitGTK `-dev` + 6
-   разошедшихся версий), 38 имён отсутствуют. Лечится одним прогоном
-   `fetch_deps.py debs --profile cpp-gui`;
+1. **GUI-тулкиты**: GTK3 3.24, Cairo, Pango, Adwaita и WebKitGTK 4.1 уже в
+   `vendor/` и компилируются (438 из 439 `.deb` ставятся чисто, 0 дрейфа);
+   остался только `libnghttp2-dev` (плюс `libssl-dev` из `bookworm-security`)
+   — добирается одним прогоном `fetch_deps.py debs --profile tauri`;
 2. **языки**: Java 21 (`javac`/`java`), Go, Bun, Deno, Zig и Rust работают;
    пока нет .NET, Ruby, Lua, Haskell и PHP — всё это требует
    `fetch_deps.py stacks` + бандл (Ghidra 12.2 работает поверх `jdk4py` Java 25
