@@ -7,6 +7,8 @@
 # anything:
 #
 #   ninja, meson, scons   build systems (apt would need a mirror)
+#   patchelf, maturin     ELF RPATH patching + Rust/Python PyO3 wheel builds
+#   sqlite-utils, duckdb  SQLite/analytical CLIs (when apt sqlite3 is missing)
 #   pytest, coverage      test runner that CMake/CTest does not give you
 #   ruff, shellcheck-py, clang-format, mypy   linters, all as self-contained wheels
 #   ziglang               complete Zig compiler *and* `zig cc` as a C compiler
@@ -32,9 +34,11 @@ declare -A PROFILES=(
     [test]="pytest pytest-xdist pytest-timeout coverage hypothesis"
     [lint]="ruff shellcheck-py clang-format mypy"
     [cxx]="cppyy libclang"
+    [native]="scons patchelf maturin"
+    [data]="sqlite-utils duckdb"
     [zig]="ziglang"
     [java]="jdk4py"
-    [all]="ninja meson pytest pytest-xdist pytest-timeout coverage ruff shellcheck-py clang-format mypy ziglang"
+    [all]="ninja meson scons patchelf maturin sqlite-utils pytest pytest-xdist pytest-timeout coverage ruff shellcheck-py clang-format mypy ziglang"
 )
 
 while [ $# -gt 0 ]; do
@@ -105,7 +109,7 @@ while IFS= read -r bin; do
     link_tool "$bin" "$VENV/bin/$bin" && count=$((count + 1))
 done < <(printf '%s\n' "$NEW")
 # Tools that may already have existed in the venv from a previous run.
-for tool in ninja meson pytest ruff shellcheck clang-format mypy coverage scons; do
+for tool in ninja meson scons patchelf maturin sqlite-utils duckdb pytest ruff shellcheck clang-format mypy coverage; do
     [ -x "$VENV/bin/$tool" ] && link_tool "$tool" "$VENV/bin/$tool" && count=$((count + 1))
 done
 ok "$count command(s) symlinked into $ARENA_BIN_LINK_DIR"
@@ -125,20 +129,25 @@ fi
 
 JDK_HOME="$(find "$VENV" -maxdepth 6 -type d -name 'java-runtime' 2>/dev/null | head -n1)"
 if [ -n "$JDK_HOME" ]; then
-    cat > "$VENV/bin/java" <<EOF
+    as_root ln -sfn "$JDK_HOME" "$ARENA_PREFIX/jdk"
+    if [ -x "$ARENA_STACK_DIR/jdk/bin/javac" ]; then
+        ok "Java 25 JRE ready at $ARENA_PREFIX/jdk -> $JDK_HOME (keeping $ARENA_STACK_DIR/jdk javac/java in $ARENA_BIN_LINK_DIR)"
+    else
+        cat > "$VENV/bin/java" <<EOF
 #!/bin/sh
 # wrapper created by arena.libs install-pytools.sh (jdk4py wheel)
 JAVA_HOME="$JDK_HOME"
 export JAVA_HOME
 exec "\$JAVA_HOME/bin/java" "\$@"
 EOF
-    chmod +x "$VENV/bin/java"
-    link_tool java "$VENV/bin/java"
-    ok "java -> JRE at $JDK_HOME (runtime only, no javac)"
+        chmod +x "$VENV/bin/java"
+        link_tool java "$VENV/bin/java"
+        ok "java -> JRE at $JDK_HOME (runtime only, no javac)"
+    fi
 fi
 
 head1 "Installed"
-for t in ninja meson pytest ruff shellcheck clang-format mypy zig java; do
+for t in ninja meson scons patchelf maturin sqlite-utils duckdb pytest ruff shellcheck clang-format mypy zig java; do
     if have "$t"; then printf '  %-14s %s\n' "$t" "$(command -v "$t")"; fi
 done
 

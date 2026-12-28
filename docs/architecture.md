@@ -100,7 +100,7 @@ alternatives (`a | b`), and prints the fix instead of an error code.
 ## Verify flow
 
 ```
-verify.sh (21 checks, --only / --json / --keep / --list)
+verify.sh (22 checks, --only / --json / --keep / --list)
  ├─ c          → examples/c/hello.c                 → compile + run
  ├─ cpp        → examples/cpp/hello.cpp             → compile + run
  ├─ cmake      → examples/cmake                     → configure, build, ctest
@@ -121,6 +121,7 @@ verify.sh (21 checks, --only / --json / --keep / --list)
  ├─ zig        → examples/c/hello.c                 → zig cc compile + run
  ├─ debug      → examples/debug/crash_demo.c        → gdb core dump + symbolized backtrace
  ├─ ghidra     → examples/c/hello.c ELF             → analyzeHeadless import + analysis (Java 25)
+ ├─ pyghidra   → examples/ghidra/decompile_demo.py  → CPython PyGhidra DecompInterface on ELF main()
  └─ display    → display.sh start/stop              → socket up + clean teardown
 ```
 
@@ -146,8 +147,8 @@ works without noise.
   "build_dir": "/tmp/arena-build",
   "log": "/tmp/arena-build/verify.log",
   "summary": {
-    "total": 21,
-    "passed": 21,
+    "total": 22,
+    "passed": 22,
     "failed": 0,
     "skipped": 0
   },

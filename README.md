@@ -7,14 +7,14 @@ software on a machine that cannot reach the Debian mirrors.
 ```console
 $ sudo ./scripts/bootstrap.sh      # install everything that is vendored (add --online for PyPI+npm too)
 $ ./scripts/doctor.sh              # what can this VM do right now?
-$ ./scripts/verify.sh              # build + run every smoke test (21 checks)
+$ ./scripts/verify.sh              # build + run every smoke test (22 checks)
 ```
 
 One command for everything extra the VM can reach (PyPI + npm) — or pass `--online` to `bootstrap.sh` / run `sudo make setup`:
 
 ```console
 $ sudo scripts/provision-online.sh   # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
-$ scripts/verify.sh                  # 21 checks: build, run, render, debug, reverse, screenshot
+$ scripts/verify.sh                  # 22 checks: build, run, render, debug, reverse, screenshot
 $ scripts/resources.sh               # 2 vCPU / 3.9 GB / 9.2+ GB free / no GPU
 ```
 
@@ -82,7 +82,7 @@ PASS c    PASS cpp     PASS cmake  PASS python  PASS node    PASS x11
 PASS pdfium PASS rust  PASS cargo  PASS crates  PASS gl      PASS go
 PASS java PASS bun     PASS deno   PASS nodetools PASS browser PASS zig
 PASS debug PASS ghidra PASS display
-21 passed, 0 failed, 0 skipped
+22 passed, 0 failed, 0 skipped
 ```
 
 Native GUI on Xvfb (X11 + OpenGL 4.5 llvmpipe) and a web page rendered by the
@@ -292,7 +292,9 @@ tools ship as self-contained wheels:
 ./scripts/install-pytools.sh                  # ninja, meson, pytest, pytest-xdist (default)
 ./scripts/install-pytools.sh --profile lint   # ruff, shellcheck, clang-format, mypy
 ./scripts/install-pytools.sh --profile zig    # ziglang: zig + `zig cc` as a C compiler
-./scripts/install-pytools.sh --profile java   # jdk4py: JRE (no javac)
+./scripts/install-pytools.sh --profile java   # jdk4py: JRE 25 (won't shadow full JDK javac)
+./scripts/install-pytools.sh --profile native # scons, patchelf, maturin
+./scripts/install-pytools.sh --profile data   # sqlite-utils, duckdb
 ./scripts/install-pytools.sh --profile all
 ./scripts/install-pytools.sh --list
 ```

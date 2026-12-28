@@ -14,7 +14,7 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 set +e
 
-ALL_CHECKS=(c cpp cmake python node x11 pdfium rust cargo crates gl go java bun deno nodetools browser zig debug ghidra display)
+ALL_CHECKS=(c cpp cmake python node x11 pdfium rust cargo crates gl go java bun deno nodetools browser zig debug ghidra pyghidra display)
 declare -a ONLY_LIST=()
 KEEP=0
 JSON=0
@@ -604,6 +604,30 @@ if want ghidra; then
         fi
     else
         fail ghidra "failed to build target ELF for analysis (see $LOG)"
+    fi
+fi
+
+# --- PyGhidra (Python API + decompiler) -------------------------------------
+if want pyghidra; then
+    ARENA_PYGHIDRA="$(command -v arena-pyghidra 2>/dev/null || echo "$ARENA_PREFIX/pyghidra/bin/python3")"
+    GHIDRA_DIR="${GHIDRA_INSTALL_DIR:-$ARENA_PREFIX/stacks/ghidra}"
+    if [ ! -x "$ARENA_PYGHIDRA" ] || [ ! -d "$GHIDRA_DIR/support" ]; then
+        skip pyghidra "not installed (scripts/install-runtimes.sh --vendor)"
+    elif [ ! -x "$ARENA_PREFIX/jdk/bin/java" ] && ! { have javac && [ "$(javac -version 2>&1 | sed -n 's/.* \([0-9][0-9]*\).*/\1/p' | head -n1)" -ge 25 ] 2>/dev/null; }; then
+        skip pyghidra "PyGhidra needs Java 25+ (scripts/install-runtimes.sh --pypi jre)"
+    elif [ -x "$BUILD/ghidra_target" ] || run_logged gcc -O0 -g -o "$BUILD/ghidra_target" "$EXAMPLES/c/hello.c" -lm; then
+        pgout="$(GHIDRA_INSTALL_DIR="$GHIDRA_DIR" "$ARENA_PYGHIDRA" "$EXAMPLES/ghidra/decompile_demo.py" "$BUILD/ghidra_target" main 2>>"$LOG")"
+        pgrc=$?
+        printf '%s\n' "$pgout" >>"$LOG"
+        if [ "$pgrc" -eq 0 ] && python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("decompiled") and d.get("function_count",0)>0' <<<"$pgout" 2>/dev/null; then
+            pgver="$(GHIDRA_INSTALL_DIR="$GHIDRA_DIR" "$ARENA_PYGHIDRA" -c 'import importlib.metadata as m; print(m.version("pyghidra"))' 2>/dev/null || echo "3.2")"
+            printf '        pyghidra %s decompiled main() from ELF target\n' "$pgver"
+            pass pyghidra "CPython API + DecompInterface (${pgver})"
+        else
+            fail pyghidra "PyGhidra decompile demo failed (see $LOG)"
+        fi
+    else
+        fail pyghidra "failed to build target ELF for PyGhidra (see $LOG)"
     fi
 fi
 

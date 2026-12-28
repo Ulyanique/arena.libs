@@ -12,17 +12,18 @@
 #                        state, but the X11 runtime packages are skipped.
 #
 # Usage:
-#   scripts/install-debs.sh [--strict|--graceful] [--dry-run] [--quiet]
+#   scripts/install-debs.sh [--strict|--graceful] [--force] [--dry-run] [--quiet]
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 MODE="graceful"
 DRY_RUN=0
+FORCE=0
 for arg in "$@"; do
     case "$arg" in
         --strict)   MODE="strict" ;;
         --graceful) MODE="graceful" ;;
-        --force)    MODE="graceful" ;;
+        --force)    FORCE=1 ;;
         --dry-run)  DRY_RUN=1 ;;
         -h|--help)  sed -n '2,17p' "$0"; exit 0 ;;
         *)          die "unknown argument: $arg" ;;
@@ -73,6 +74,52 @@ if [ "$MODE" = "graceful" ] && [ "${#BLOCKED_FILES[@]}" -gt 0 ]; then
 fi
 
 [ "${#TO_INSTALL[@]}" -gt 0 ] || { warn "nothing to install"; exit 0; }
+
+if [ "$FORCE" = "0" ] && [ "$DRY_RUN" = "0" ]; then
+    # Skip packages already in `install ok installed` at the exact .deb version.
+    # Anything missing or half-configured still goes through dpkg -i.
+    FILTERED=()
+    SKIPPED_INSTALLED=0
+    filtered_out="$(python3 - "${TO_INSTALL[@]}" <<'PY'
+import subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+
+installed = {}
+out = subprocess.check_output(
+    ["dpkg-query", "-W", "-f=${Status}\t${Package}\t${Version}\n"],
+    text=True, stderr=subprocess.DEVNULL,
+)
+for line in out.splitlines():
+    parts = line.split("\t")
+    if len(parts) == 3 and parts[0] == "install ok installed":
+        installed[parts[1]] = parts[2]
+
+def read_meta(deb_path: str) -> tuple[str, str, str]:
+    pv = subprocess.check_output(
+        ["dpkg-deb", "-W", "--showformat=${Package}\t${Version}\n", deb_path],
+        text=True, stderr=subprocess.DEVNULL,
+    ).strip()
+    pkg, _, ver = pv.partition("\t")
+    return deb_path, pkg, ver
+
+to_install = sys.argv[1:]
+with ThreadPoolExecutor(max_workers=8) as ex:
+    for deb_path, pkg, ver in ex.map(read_meta, to_install):
+        if pkg and ver and installed.get(pkg) == ver:
+            continue
+        print(deb_path)
+PY
+)" || die "failed to inspect already-installed package versions"
+    while IFS= read -r f; do
+        [ -n "$f" ] && FILTERED+=("$f")
+    done <<<"$filtered_out"
+    SKIPPED_INSTALLED=$(( ${#TO_INSTALL[@]} - ${#FILTERED[@]} ))
+    TO_INSTALL=("${FILTERED[@]}")
+    if [ "$SKIPPED_INSTALLED" -gt 0 ]; then
+        ok "skipping $SKIPPED_INSTALLED already-installed package(s) (--force to reinstall)"
+    fi
+    [ "${#TO_INSTALL[@]}" -gt 0 ] || { ok "all vendored .deb packages already installed"; exit 0; }
+fi
 
 if [ "$DRY_RUN" = "1" ]; then
     head1 "Would run"

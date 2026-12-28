@@ -144,6 +144,10 @@ install_pypi() {
                 warn "this JRE has no javac - compile Java with vendor/stacks/jdk (scripts/install-runtimes.sh --vendor)"
             fi
         fi
+        if [ -d "$ARENA_STACK_DIR/ghidra/support" ]; then
+            configure_ghidra_java_runtime "$ARENA_STACK_DIR/ghidra"
+            setup_pyghidra "$ARENA_STACK_DIR/ghidra"
+        fi
     fi
 
     head1 "Versions"
@@ -324,6 +328,96 @@ PY
     rm -f "$tmp"
 }
 
+has_java25_jdk() {
+    local javac_bin="$ARENA_STACK_DIR/jdk/bin/javac"
+    [ -x "$javac_bin" ] || return 1
+    local maj
+    maj="$("$javac_bin" -version 2>&1 | sed -n 's/.* \([0-9][0-9]*\).*/\1/p' | head -n1)"
+    [ -n "$maj" ] && [ "$maj" -ge 25 ] 2>/dev/null
+}
+
+configure_ghidra_java_runtime() {
+    local gdir="$1"
+    local props="$gdir/support/launch.properties"
+    [ -f "$props" ] || return 0
+    if has_java25_jdk; then
+        return 0
+    fi
+    [ -x "$ARENA_PREFIX/jdk/bin/java" ] || return 0
+    local desired="JAVA_HOME_OVERRIDE=$ARENA_PREFIX/jdk"
+    if grep -qxF "$desired" "$props" 2>/dev/null; then
+        return 0
+    fi
+    local tmp
+    tmp="$(mktemp)"
+    python3 - "$props" "$tmp" "$desired" <<'PY'
+import pathlib, re, sys
+src, dst, desired = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+text = src.read_text(encoding="utf-8")
+if re.search(r"^JAVA_HOME_OVERRIDE=.*$", text, flags=re.M):
+    text = re.sub(r"^JAVA_HOME_OVERRIDE=.*$", desired, text, count=1, flags=re.M)
+else:
+    text = desired + "\n" + text
+dst.write_text(text, encoding="utf-8")
+PY
+    if [ -w "$props" ]; then
+        cat "$tmp" > "$props"
+    else
+        as_root cp "$tmp" "$props" && as_root chmod a+r "$props"
+    fi
+    rm -f "$tmp"
+}
+
+setup_pyghidra() {
+    local gdir="$1"
+    local dist_dir="$gdir/Ghidra/Features/PyGhidra/pypkg/dist"
+    local pvenv="$ARENA_PREFIX/pyghidra"
+    [ -d "$dist_dir" ] || return 0
+    if ! has_java25_jdk && [ ! -x "$ARENA_PREFIX/jdk/bin/java" ]; then
+        return 0
+    fi
+    if [ "$FORCE" = "1" ] || [ ! -x "$pvenv/bin/python3" ] || ! "$pvenv/bin/python3" -c 'import pyghidra' >/dev/null 2>&1; then
+        head1 "PyGhidra (offline wheels from Ghidra)"
+        if [ ! -x "$pvenv/bin/pip" ]; then
+            as_root install -d -o "$(id -u)" -g "$(id -g)" "$pvenv" 2>/dev/null \
+                || as_root install -d "$pvenv"
+            python3 -m venv "$pvenv" 2>/dev/null \
+                || { as_root python3 -m venv "$pvenv" && as_root chown -R "$(id -u):$(id -g)" "$pvenv"; }
+        fi
+        "$pvenv/bin/pip" install --no-input --disable-pip-version-check -q \
+            --no-index --find-links "$dist_dir" pyghidra \
+            || die "offline pyghidra wheel install failed"
+        as_root chmod -R a+rX "$pvenv"
+    fi
+
+    as_root install -d "$ARENA_BIN_LINK_DIR"
+    [ -x "$pvenv/bin/pyghidra" ] && as_root ln -sf "$pvenv/bin/pyghidra" "$ARENA_BIN_LINK_DIR/pyghidra"
+
+    local tmp
+    tmp="$(mktemp)"
+    cat > "$tmp" <<EOF
+#!/usr/bin/env bash
+export GHIDRA_INSTALL_DIR="\${GHIDRA_INSTALL_DIR:-$gdir}"
+exec "$pvenv/bin/python3" "\$@"
+EOF
+    chmod 0755 "$tmp"
+    as_root cp "$tmp" "$ARENA_BIN_LINK_DIR/arena-pyghidra" && as_root chmod 0755 "$ARENA_BIN_LINK_DIR/arena-pyghidra"
+
+    cat > "$tmp" <<EOF
+#!/usr/bin/env bash
+export GHIDRA_INSTALL_DIR="\${GHIDRA_INSTALL_DIR:-$gdir}"
+export PATH="$pvenv/bin:\$PATH"
+exec "$gdir/support/pyghidraRun" "\$@"
+EOF
+    chmod 0755 "$tmp"
+    as_root cp "$tmp" "$ARENA_BIN_LINK_DIR/pyghidraRun" && as_root chmod 0755 "$ARENA_BIN_LINK_DIR/pyghidraRun"
+    rm -f "$tmp"
+
+    local pgver
+    pgver="$("$pvenv/bin/python3" -c 'import importlib.metadata as m; print(m.version("pyghidra"))' 2>/dev/null || echo 'ok')"
+    ok "pyghidra $pgver -> $pvenv (linked arena-pyghidra, pyghidra, pyghidraRun)"
+}
+
 # --- vendor/stacks ----------------------------------------------------------
 install_vendor() {
     if [ ! -d "$VENDOR_STACK_DIR" ] \
@@ -382,13 +476,14 @@ EOF
             patch_ghidra_launch_fallback "$ARENA_STACK_DIR/ghidra/support/launch.sh"
             [ -x "$ARENA_STACK_DIR/ghidra/ghidraRun" ] && as_root ln -sf "$ARENA_STACK_DIR/ghidra/ghidraRun" "$ARENA_BIN_LINK_DIR/ghidraRun"
             [ -x "$ARENA_STACK_DIR/ghidra/support/analyzeHeadless" ] && as_root ln -sf "$ARENA_STACK_DIR/ghidra/support/analyzeHeadless" "$ARENA_BIN_LINK_DIR/analyzeHeadless"
-            [ -x "$ARENA_STACK_DIR/ghidra/support/pyghidraRun" ] && as_root ln -sf "$ARENA_STACK_DIR/ghidra/support/pyghidraRun" "$ARENA_BIN_LINK_DIR/pyghidraRun"
+            configure_ghidra_java_runtime "$ARENA_STACK_DIR/ghidra"
+            setup_pyghidra "$ARENA_STACK_DIR/ghidra"
             local gver=""
             [ -f "$ARENA_STACK_DIR/ghidra/Ghidra/application.properties" ] && gver="$(awk -F= '/^application\.version=/{print $2; exit}' "$ARENA_STACK_DIR/ghidra/Ghidra/application.properties")"
             local gmin=""
             [ -f "$ARENA_STACK_DIR/ghidra/Ghidra/application.properties" ] && gmin="$(awk -F= '/^application\.java\.min=/{print $2; exit}' "$ARENA_STACK_DIR/ghidra/Ghidra/application.properties")"
             ok "ghidra ${gver:-installed} -> $ARENA_STACK_DIR/ghidra (linked analyzeHeadless, ghidraRun)"
-            if [ -n "$gmin" ] && [ "$gmin" -ge 25 ] 2>/dev/null && [ ! -x "$ARENA_PREFIX/jdk/bin/java" ]; then
+            if [ -n "$gmin" ] && [ "$gmin" -ge 25 ] 2>/dev/null && ! has_java25_jdk && [ ! -x "$ARENA_PREFIX/jdk/bin/java" ]; then
                 warn "Ghidra $gver requires Java $gmin+; install Java 25 JRE via: scripts/install-runtimes.sh --pypi jre"
             fi
             found=1

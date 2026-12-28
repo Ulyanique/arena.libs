@@ -83,8 +83,9 @@ doctor: ## capability report for the current VM
 verify: ## build and run all smoke tests
 	@$(S)/verify.sh
 
-selftest: ## offline self-tests for tools/fetch/fetch_deps.py
+selftest: ## offline self-tests for fetcher and repository scripts
 	@python3 tools/fetch/fetch_deps.py selftest
+	@$(S)/test-scripts.sh
 
 preflight: ## manifest-check + audit + selftest + verify + resources in one shot
 	@$(MAKE) --no-print-directory manifest-check

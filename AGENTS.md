@@ -7,7 +7,7 @@ run, test and visually check software. Follow this page; the details are linked.
 ```
 repo   : https://github.com/Ulyanique/arena.libs
 docs   : docs/stack.md   (what works, per stack)   docs/inventory.md (what is blocked)
-verify : scripts/verify.sh (21 checks, PASS/FAIL/SKIP with reasons)
+verify : scripts/verify.sh (22 checks, PASS/FAIL/SKIP with reasons)
 ```
 
 ---

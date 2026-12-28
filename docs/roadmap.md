@@ -10,10 +10,13 @@ what "done" looks like, and how to check it.
 | #1 close the `.deb` closure | nearly done for base/display/gl/pdf/debug: **221** vendored, **208** installable, **13** blocked (7 GTK3/WebKitGTK + 6 version drift) → §1 |
 | #2 make Rust real | **done**: rustc 1.97.0 + cargo + clippy + rustfmt + libstd + LLVM tools + wasm32 (wheels vendored in `vendor/toolchains/rust-pypi/`), offline crate builds ([rust.md](rust.md)) |
 | #3 ship a debugger | **done**: `gdb` 13.1 (+ `libc6-dbg`), `strace`, `ltrace`, `valgrind`, `file` vendored; `scripts/debug-core.sh`; `verify.sh` `debug` core+bt check passes |
+| #6 missing languages (Go, Java, Ghidra, Zig, PyGhidra) | **done**: Temurin JDK 21 + PyPI JRE 25 (`jdk4py`), Ghidra 12.2 + offline `PyGhidra` (`arena-pyghidra`, `examples/ghidra/decompile_demo.py`), Go 1.27 (`GOPROXY=direct`), Zig 0.17 (`zig cc`) |
 | #7 display layer | **done**: three selectable servers incl. two static `Xvfb` builds, real OpenGL, `xdotool`, `scrot`, `x11vnc`, `xfonts-base`/`xfonts-utils` ([virtual-display.md](virtual-display.md)) |
+| #8 script self-tests | **done**: `scripts/test-scripts.sh` (clean `env.sh`, `audit-deps.sh --summary`, `--dry-run`, `display.sh`, `gen-manifest.sh --check`, `vendor-audit.py`) wired into `make selftest` & CI |
+| #16 faster idempotent `.deb` bootstrap | **done**: `scripts/install-debs.sh` skips packages already `install ok installed` at the exact `(Package, Version)` unless `--force` |
 | — Windows fetcher | **done**: `tools/fetch/fetch_deps.py` (`debs`/`rust`/`crates`/`github`/`stacks`/`bundle`/`split`/`join`) + `spec.json` (`default_profiles` incl. `debug`) + `fetch-all.ps1` |
 | — "what is blocked" & limits | **done**: [inventory.md](inventory.md) and [limits.md](limits.md) (`scripts/resources.sh`), regenerated from measurements |
-| — machine-readable & preflight | **done**: `verify.sh --json` (schema v1, [architecture.md](architecture.md#machine-readable-output---json-schemas)) and `make preflight` |
+| — machine-readable & preflight | **done**: `verify.sh --json` (schema v1, [architecture.md](architecture.md#machine-readable-output---json-schemas)), `audit-deps.sh --summary`, and `make preflight` |
 
 ---
 
@@ -124,12 +127,13 @@ e.g. `vendor/deb/bookworm/amd64/gui/`, installed by `install-debs.sh --group gui
 | Language | Cheapest realistic path | Status here |
 |----------|------------------------|-------------|
 | Zig | `scripts/install-pytools.sh --profile zig` (PyPI wheel) | ✅ done in this repo |
-| Java (JRE) | `scripts/install-pytools.sh --profile java` (jdk4py 25 wheel) | ✅ done (used by Ghidra 12.2) |
+| Java (JRE) | `scripts/install-pytools.sh --profile java` (jdk4py 25 wheel; won't shadow JDK `javac`) | ✅ done (used by Ghidra 12.2) |
 | Java (JDK) | Temurin 21 split archive in `vendor/stacks/jdk/` (`bootstrap.sh` / `--vendor`) | ✅ done (`javac`, `java`, `jar`, `jshell`) |
-| Ghidra | Ghidra 12.2 split archive in `vendor/stacks/ghidra/` + `jdk4py` 25 fallback | ✅ done (`analyzeHeadless`, `ghidraRun`) |
-| Go | GitHub release tarball of the toolchain + `GOFLAGS=-mod=vendor` | todo |
-| .NET | Microsoft's tarball is on `dot.net`, blocked; needs a GitHub mirror | todo |
-| Ruby / PHP / Lua | compile from GitHub source (deps: `libssl-dev`, `libxml2-dev`, `libreadline-dev`) or vendor `.deb`s | todo |
+| Ghidra + PyGhidra | Ghidra 12.2 split archive in `vendor/stacks/ghidra/` + `jdk4py` 25 + offline `PyGhidra` wheels | ✅ done (`analyzeHeadless`, `ghidraRun`, `arena-pyghidra`) |
+| Go | PyPI `golang-bin` (`install-runtimes.sh --pypi go`) + `GOPROXY=direct` | ✅ done (`verify.sh` `go`) |
+| Native/Data PyPI CLIs | `scripts/install-pytools.sh --profile native` / `--profile data` | ✅ done (`patchelf`, `maturin`, `scons`, `sqlite-utils`, `duckdb`) |
+| .NET | Microsoft's tarball is on `dot.net`, blocked; fetch via `fetch_deps.py stacks --name dotnet` | bundle slot ready |
+| Ruby / PHP / Lua | prebuilt archive in `vendor/stacks/` (`fetch_deps.py stacks --name php`) or compile from GitHub source | PHP slot ready / Ruby, Lua todo |
 | Haskell / OCaml | large, low demand → last | todo |
 
 Each addition follows the four-step pattern in [languages.md](languages.md):
@@ -146,30 +150,32 @@ check + a `doctor.sh` line.
 - A `screenshot --compare-with baseline.png` mode returning a diff score, so
   visual regressions are testable rather than eyeballed.
 
-### 8. Self-tests for the scripts
+### 8. Self-tests for the scripts ✅ done
 
-`verify.sh` tests the *toolchains*, not the *scripts*. Add `bats` (single-file,
-installs from PyPI-less tarball or vendored) covering: `display.sh` state machine,
-`vendor-audit.py` resolver against a synthetic `.deb` set, `env.sh` in a clean
-`env -i` shell, `gen-manifest.sh --check` failure modes.
+`scripts/test-scripts.sh` (wired into `make selftest`, `make preflight`, and
+`.github/workflows-updates/ci.yml`) tests the repository scripts in isolated
+temporary directories without mutating `/opt/arena/libs`:
+`env.sh` in clean `env -i` + `set -u` + idempotent `PATH`,
+`audit-deps.sh --summary/--missing-list/--order/--json`,
+installer dry-runs and `--list` entrypoints, `display.sh` state validation,
+`gen-manifest.sh --check` positive/corrupt-hash checks, and `vendor-audit.py`
+version/dependency parsing.
 
 ---
 
 ## P2 — hygiene and ergonomics
 
-9. **Record provenance.** `manifest/packages.tsv` has checksums but no source
-   URL. Add `url` + `retrieved_at` columns (derivable from
-   `apt-get install --print-uris` on the fetching machine) so any package can be
-   re-fetched and verified later.
-10. **Repository weight.** 510 MB in `vendor/` (283 MB Rust wheels + 134 MB
-    `.deb`s + 94 MB CMake/PDFium/static Xvfb; the legacy 78 MB compiler-only
-    `rustc-1.97.0` tarball has been removed). Options: keep as-is (simplest,
-    100% offline; GitHub release assets are blocked on the VM), or drop
-    `rust-pypi/` from git and fetch it from PyPI on the VM (`bundle --lean`
-    already keeps transfer bundles small).
+9. **Record provenance.** ✅ **manifest provenance** live via
+   `tools/vendor_sources.py --check` and `manifest/sources.json`.
+10. **Repository weight.** ~1.3 GB in `vendor/` (773 MB `vendor/stacks/` for
+    JDK 21 + Ghidra 12.2, 283 MB Rust PyPI wheels, 134 MB `.deb`s, 94 MB
+    CMake/PDFium/static Xvfb; legacy compiler-only tarball removed). Options:
+    keep as-is (simplest, 100% offline), or generate lean transfer bundles with
+    `fetch_deps.py bundle --lean`.
 11. **Machine-readable output everywhere.** ✅ **done**: `doctor.sh --json`,
-    `resources.sh --json`, `audit-deps.sh --json`, `browser.sh check --json`,
-    and `verify.sh --json` (schema v1) are all implemented and documented in
+    `resources.sh --json`, `audit-deps.sh --json`, `audit-deps.sh --summary`,
+    `browser.sh check --json`, and `verify.sh --json` (schema v1) are all
+    implemented and documented in
     [architecture.md](architecture.md#machine-readable-output---json-schemas).
 12. **`--offline` hardening.** Add a `scripts/assert-offline.sh` used by CI to
     fail if any provisioning script references a non-allowlisted host; run the
@@ -182,9 +188,9 @@ installs from PyPI-less tarball or vendored) covering: `display.sh` state machin
     audit licensing.
 15. **Signed manifests.** `SHA256SUMS` currently proves integrity, not
     authenticity. Add `SHA256SUMS.minisig` and verify it in `bootstrap.sh`.
-16. **Faster bootstrap.** 18 s today, dominated by `dpkg` and xz decompression of
-    the Rust tarball. Skip already-installed `.deb`s (compare `dpkg-query` first)
-    and cache the extracted rustc prefix.
+16. **Faster bootstrap.** ✅ **partially done**: `scripts/install-debs.sh` skips
+    already-installed packages matching `install ok installed` at the exact
+    `(Package, Version)` unless `--force` is passed.
 
 ---
 

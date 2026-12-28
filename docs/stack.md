@@ -73,11 +73,11 @@ sudo scripts/install-rust.sh --source pypi --download   # Rust + cargo + libstd
 sudo scripts/install-node-tools.sh --profile full        # bun, deno, esbuild, tsc, sharp
 sudo scripts/install-browser.sh                          # headless Chromium
 sudo scripts/install-runtimes.sh --pypi all              # Go, JRE, uv
-sudo scripts/install-pytools.sh --profile all            # ninja, meson, pytest, ruff, zig
+sudo scripts/install-pytools.sh --profile all            # ninja, meson, pytest, ruff, zig, native, sqlite-utils
 sudo scripts/install-crates.sh /path/to/project --from-arena   # offline cargo deps
 
 scripts/doctor.sh        # what can this VM do now?
-scripts/verify.sh        # 21 checks: build + run + render + debug + reverse + screenshot
+scripts/verify.sh        # 22 checks: build + run + render + debug + reverse + screenshot
 ```
 
 That covers C, C++, CMake, Rust, Go, Python, Node/TypeScript, Bun, Deno, Zig,
@@ -174,12 +174,13 @@ cat page.html | scripts/browser.sh screenshot - --out shot.png --no-animations
 
 ![Browser visual check](assets/browser-smoke.png)
 
-### 3.7 Java & Ghidra
+### 3.7 Java, Ghidra & PyGhidra
 
 ```bash
 javac App.java && java App              # Temurin JDK 21 (vendored in vendor/stacks/jdk/)
 jshell                                  # JDK 21 REPL
 analyzeHeadless /tmp/proj P -import ./bin -deleteProject   # Ghidra 12.2 (uses Java 25 JRE at /opt/arena/libs/jdk)
+arena-pyghidra examples/ghidra/decompile_demo.py ./bin main   # CPython PyGhidra 3.2 API + DecompInterface
 ```
 
 ---

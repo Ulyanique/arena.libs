@@ -48,6 +48,7 @@ _prepend_path "$ARENA_PREFIX/stacks/dotnet"
 _prepend_path "$ARENA_PREFIX/stacks/php"
 _prepend_path "$ARENA_PREFIX/stacks/ghidra"
 _prepend_path "$ARENA_PREFIX/stacks/ghidra/support"
+_prepend_path "$ARENA_PREFIX/pyghidra/bin"
 _prepend_path "$ARENA_PREFIX/stacks/debug/bin"
 _prepend_path "$ARENA_PREFIX/stacks/devtools"
 

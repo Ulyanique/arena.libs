@@ -47,11 +47,12 @@ jobs:
           shellcheck -x -S warning scripts/*.sh
           echo "shellcheck: clean"
 
-      - name: python syntax + fetcher self-test
+      - name: python syntax + fetcher & script self-tests
         run: |
           python3 -m compileall -q tools
           python3 tools/fetch/fetch_deps.py selftest
           python3 tools/fetch/fetch_deps.py profiles
+          scripts/test-scripts.sh
 
       - name: resource report is valid JSON
         run: |
@@ -121,7 +122,7 @@ jobs:
           d = json.load(sys.stdin)
           assert d["schema_version"] == 1
           assert isinstance(d["ok"], bool) and d["ok"]
-          assert d["summary"]["total"] == len(d["checks"]) == 21
+          assert d["summary"]["total"] == len(d["checks"]) == 22
           print("verify --json:", d["summary"])
           PY
 
@@ -133,7 +134,7 @@ jobs:
           import json, sys
           d = json.load(sys.stdin)
           assert d["schema_version"] == 1
-          assert d["ok"] and d["summary"]["total"] == len(d["checks"]) == 21
+          assert d["ok"] and d["summary"]["total"] == len(d["checks"]) == 22
           print("verify (post-online):", d["summary"])
           PY
 

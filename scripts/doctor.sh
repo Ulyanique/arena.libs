@@ -213,7 +213,7 @@ fi
 # --- debug / test -----------------------------------------------------------
 head1 "Debugging and testing"
 for t in gdb lldb strace ltrace valgrind perf addr2line readelf objdump ldd file \
-         make patch diff python3 pytest sqlite3 fzf jq tree ripgrep analyzeHeadless ghidraRun; do
+         make patch diff python3 pytest sqlite3 sqlite-utils patchelf maturin scons fzf jq tree ripgrep analyzeHeadless ghidraRun pyghidra arena-pyghidra pyghidraRun; do
     if have "$t"; then chip "$t" "$(command -v "$t")" "ok"; else chip "$t" "-" "MISSING"; fi
 done
 have gdb && CAP[debugger]=ok || CAP[debugger]=no
@@ -225,6 +225,11 @@ if have analyzeHeadless; then
     fi
 else
     CAP[ghidra]=no
+fi
+if { have arena-pyghidra || [ -x "$ARENA_PREFIX/pyghidra/bin/python3" ]; } && [ "${CAP[ghidra]:-no}" = "ok" ]; then
+    CAP[pyghidra]=ok
+else
+    CAP[pyghidra]=no
 fi
 
 # --- vendored set -----------------------------------------------------------
@@ -301,6 +306,7 @@ verdict "web visual checks"   "${CAP[browser]:-no}" "$([ "${CAP[browser]:-no}" !
 verdict "screenshots"         "${CAP[screenshots]:-no}"
 verdict "debug with gdb"      "${CAP[debugger]:-no}" "$([ "${CAP[debugger]:-no}" = no ] && echo 'fetch_deps.py debs --profile debug')"
 verdict "Ghidra headless"     "${CAP[ghidra]:-no}" "$([ "${CAP[ghidra]:-no}" = partial ] && echo 'needs Java 25+ (install-runtimes.sh --pypi jre)')"
+verdict "PyGhidra Python API" "${CAP[pyghidra]:-no}" "$([ "${CAP[pyghidra]:-no}" = no ] && echo 'scripts/install-runtimes.sh --vendor')"
 
 cat >&2 <<EOF
 
@@ -319,7 +325,7 @@ print(json.dumps({
                      "build_rust": "${CAP[build_rust]:-no}", "opengl": "${CAP[opengl]:-no}",
                      "browser": "${CAP[browser]:-no}", "display": "${CAP[display]:-no}",
                      "screenshots": "${CAP[screenshots]:-no}", "debugger": "${CAP[debugger]:-no}",
-                     "ghidra": "${CAP[ghidra]:-no}"},
+                     "ghidra": "${CAP[ghidra]:-no}", "pyghidra": "${CAP[pyghidra]:-no}"},
 }, indent=2))
 PY
 fi
