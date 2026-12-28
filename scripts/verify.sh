@@ -14,7 +14,7 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 set +e
 
-ALL_CHECKS=(c cpp cmake python node x11 pdfium rust cargo crates gl go java bun deno nodetools browser zig debug ghidra pyghidra display)
+ALL_CHECKS=(c cpp cmake python node x11 gtk pdfium rust cargo crates gl go java bun deno nodetools browser zig debug ghidra pyghidra display)
 declare -a ONLY_LIST=()
 KEEP=0
 JSON=0
@@ -256,6 +256,55 @@ if want x11; then
         fi
     else
         fail x11 "X11 development files missing (libx11-dev)"
+    fi
+fi
+
+# --- GTK3 / Cairo / Pango / WebKitGTK on virtual display -------------------
+if want gtk; then
+    if ! have pkg-config || ! pkg-config --exists gtk+-3.0 2>/dev/null; then
+        skip gtk "GTK3 development files missing (libgtk-3-dev)"
+    elif ! have Xvfb; then
+        skip gtk "Xvfb not installed (scripts/bootstrap.sh)"
+    elif ! have import; then
+        skip gtk "ImageMagick 'import' missing, cannot prove rendering"
+    else
+        # shellcheck disable=SC2046
+        if run_logged gcc -O2 -o "$BUILD/gtk_window" "$EXAMPLES/gtk/hello_gtk.c" $(pkg-config --cflags --libs gtk+-3.0); then
+            shot="$BUILD/gtk.png"
+            disp_out="$("$REPO_ROOT/scripts/display.sh" start --size 800x600x24 2>>"$LOG" | tail -n1)"
+            d="${disp_out#export DISPLAY=}"
+            if [ -z "$d" ]; then
+                fail gtk "could not start a virtual display"
+            else
+                DISPLAY="$d" NO_AT_BRIDGE=1 "$BUILD/gtk_window" 2500 >>"$LOG" 2>&1 &
+                win_pid=$!
+                sleep 1
+                DISPLAY="$d" "$REPO_ROOT/scripts/screenshot.sh" "$shot" >>"$LOG" 2>&1
+                shot_rc=$?
+                wait "$win_pid"; rc=$?
+                "$REPO_ROOT/scripts/display.sh" stop --display "$d" >>"$LOG" 2>&1
+                if [ "$rc" -ne 0 ]; then
+                    fail gtk "GTK window program exited $rc (see $LOG)"
+                elif [ "$shot_rc" -ne 0 ] || [ ! -s "$shot" ]; then
+                    fail gtk "no GTK screenshot produced (see $LOG)"
+                else
+                    colors=0
+                    have identify && colors="$(identify -format '%k' "$shot" 2>/dev/null || echo 0)"
+                    size="$(stat -c%s "$shot")"
+                    if [ "$colors" -gt 8 ] 2>/dev/null || [ "$size" -gt 2000 ]; then
+                        gtk_ver="$(pkg-config --modversion gtk+-3.0 2>/dev/null || echo 3)"
+                        extra=""
+                        pkg-config --exists webkit2gtk-4.1 libsoup-3.0 openssl 2>/dev/null && extra=" + WebKitGTK 4.1 + libsoup-3.0"
+                        printf '        screenshot %s (%s bytes, %s colours)\n' "$shot" "$size" "${colors:-?}"
+                        pass gtk "GTK ${gtk_ver} + Cairo + Pango${extra} on Xvfb"
+                    else
+                        fail gtk "GTK screenshot looks empty (${size} bytes)"
+                    fi
+                fi
+            fi
+        else
+            fail gtk "GTK3 compilation failed (see $LOG)"
+        fi
     fi
 fi
 

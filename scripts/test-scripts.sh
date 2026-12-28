@@ -47,27 +47,28 @@ EOF
 }
 check "env.sh clean env + set -u + idempotent PATH" test_env_sh
 
-# 2. audit-deps.sh --summary, --missing-list, --order, --json all produce valid output
+# 2. audit-deps.sh --summary, --missing-list, --order, --json & combinable flags
 test_audit_cli() {
-    local sum miss
+    local sum req_sum order_first
     sum="$("$REPO_ROOT/scripts/audit-deps.sh" --summary)"
-    grep -q '^vendored=' <<<"$sum"
-    miss="$("$REPO_ROOT/scripts/audit-deps.sh" --missing-list)"
-    [ -n "$miss" ]
-    local order_first
-    order_first="$("$REPO_ROOT/scripts/audit-deps.sh" --order | head -n1)"
-    grep -q '\.deb$' <<<"$order_first"
-    "$REPO_ROOT/scripts/audit-deps.sh" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["vendor_total"] >= 200'
+    grep -q '^vendored=' <<<"$sum" || return 1
+    req_sum="$("$REPO_ROOT/scripts/audit-deps.sh" --require-all --summary)"
+    grep -q '^vendored=' <<<"$req_sum" || return 1
+    "$REPO_ROOT/scripts/audit-deps.sh" --missing-list >/dev/null || return 1
+    order_first="$("$REPO_ROOT/scripts/audit-deps.sh" --require-all --order | head -n1)"
+    grep -q '\.deb$' <<<"$order_first" || return 1
+    "$REPO_ROOT/scripts/audit-deps.sh" --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["vendor_total"] >= 400'
 }
 check "audit-deps.sh CLI flags (--summary/--missing-list/--order/--json)" test_audit_cli
 
 # 3. install-debs.sh --dry-run (graceful & strict) and install-runtimes.sh --list
 test_installer_dry_runs() {
-    "$REPO_ROOT/scripts/install-debs.sh" --dry-run >/dev/null
-    "$REPO_ROOT/scripts/install-debs.sh" --strict --dry-run >/dev/null
-    "$REPO_ROOT/scripts/install-runtimes.sh" --list >/dev/null 2>&1
-    "$REPO_ROOT/scripts/install-pytools.sh" --list >/dev/null
-    grep -qx 'pyghidra' < <("$REPO_ROOT/scripts/verify.sh" --list)
+    "$REPO_ROOT/scripts/install-debs.sh" --dry-run >/dev/null || return 1
+    "$REPO_ROOT/scripts/install-debs.sh" --strict --dry-run >/dev/null || return 1
+    "$REPO_ROOT/scripts/install-runtimes.sh" --list >/dev/null 2>&1 || return 1
+    "$REPO_ROOT/scripts/install-pytools.sh" --list >/dev/null || return 1
+    grep -qx 'pyghidra' < <("$REPO_ROOT/scripts/verify.sh" --list) || return 1
+    grep -qx 'gtk' < <("$REPO_ROOT/scripts/verify.sh" --list)
 }
 check "installer dry-runs and --list entrypoints" test_installer_dry_runs
 

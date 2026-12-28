@@ -93,21 +93,15 @@ Plus a scheduled job that compares the vendored set against a fresh
 
 ## P1 — capability gaps that block real projects
 
-### 5. A GUI toolkit set (the display can render; almost nothing can use it)
+### 5. A GUI toolkit set (GTK3/WebKitGTK ✅ done; Qt/Tkinter optional)
 
-> Status: the display now does OpenGL, but no toolkit is installed. The `cpp-gui`
-> and `tauri` profiles in `tools/fetch/spec.json` resolve the whole chain.
+**GTK3 / Cairo / Pango / Xft / Fontconfig / Adwaita / `libsoup-3.0` / WebKitGTK 4.1**
+are now vendored in the closed `441/441` `.deb` set and proven by
+`examples/gtk/hello_gtk.c` (`verify.sh` `gtk` check: compiles, maps under Xvfb,
+renders Cairo gradient + Pango text, screenshots and checks pixel colour diversity).
 
-**Now:** raw Xlib/Xaw only. No Xft, cairo, pango, GTK, Qt, Tcl/Tk, `python3-tk`.
-Every "build a desktop app and screenshot it" request fails at `./configure`.
-
-**Done when:** `examples/gtk/hello.c` and a Tkinter script both run under
-`run-in-display.sh` and produce non-empty screenshots.
-
-**How:** vendor `libxft2`, `libfontconfig1-dev`, `libcairo2(-dev)`,
-`libpango1.0(-dev)`, `libgdk-pixbuf-2.0-0`, `libgtk-3(-dev)`, `qtbase5-dev`,
-`tcl`, `tk`, `python3-tk`. That is ~60 packages — worth a second vendor group,
-e.g. `vendor/deb/bookworm/amd64/gui/`, installed by `install-debs.sh --group gui`.
+**Remaining optional toolkits:** Qt (`qtbase5-dev`), Tcl/Tk (`python3-tk` —
+in profile `python-ext` in `tools/fetch/spec.json`), or wxWidgets/FLTK if needed (`debs --add ...`).
 
 ### 6. Add the missing languages
 

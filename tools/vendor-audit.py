@@ -29,14 +29,16 @@ something is missing, 2 = usage/environment error.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import functools
+import glob
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import glob
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VENDOR_DEB_GLOB = os.path.join(REPO_ROOT, "vendor", "deb", "*", "*", "*.deb")
@@ -59,6 +61,12 @@ def have_dpkg() -> bool:
     return shutil.which("dpkg") is not None and shutil.which("dpkg-deb") is not None
 
 
+_DEB_SHOW_FMT = (
+    "${Package}\x1f${Version}\x1f${Architecture}"
+    "\x1f${Pre-Depends}\x1f${Depends}\x1f${Provides}"
+)
+
+
 def dpkg_deb_field(path: str, field: str) -> str:
     try:
         out = subprocess.run(
@@ -68,6 +76,27 @@ def dpkg_deb_field(path: str, field: str) -> str:
         return out.stdout.strip()
     except subprocess.CalledProcessError:
         return ""
+
+
+def dpkg_deb_meta(path: str) -> tuple[str, str, str, str, str, str]:
+    try:
+        out = subprocess.run(
+            ["dpkg-deb", "-W", f"--showformat={_DEB_SHOW_FMT}", path],
+            capture_output=True, text=True, check=True,
+        )
+        parts = out.stdout.split("\x1f")
+        if len(parts) == 6:
+            return tuple(p.strip() for p in parts)  # type: ignore[return-value]
+    except subprocess.CalledProcessError:
+        pass
+    return (
+        dpkg_deb_field(path, "Package"),
+        dpkg_deb_field(path, "Version"),
+        dpkg_deb_field(path, "Architecture"),
+        dpkg_deb_field(path, "Pre-Depends"),
+        dpkg_deb_field(path, "Depends"),
+        dpkg_deb_field(path, "Provides"),
+    )
 
 
 @functools.lru_cache(maxsize=None)
@@ -99,16 +128,87 @@ def installed_index() -> dict[str, list[tuple[str, str]]]:
     return index
 
 
+def _split_version(version: str) -> tuple[int, str, str]:
+    epoch = 0
+    if ":" in version:
+        head, rest = version.split(":", 1)
+        if head.isdigit():
+            epoch, version = int(head), rest
+    if "-" in version:
+        upstream, revision = version.rsplit("-", 1)
+    else:
+        upstream, revision = version, ""
+    return epoch, upstream, revision
+
+
+def _deb_char_order(ch: str) -> int:
+    if ch == "~":
+        return -1
+    if ch.isdigit():
+        return 0
+    if ch.isalpha():
+        return ord(ch)
+    return ord(ch) + 256
+
+
+def _cmp_deb_part(a: str, b: str) -> int:
+    i = j = 0
+    na, nb = len(a), len(b)
+    while i < na or j < nb:
+        while (i < na and not a[i].isdigit()) or (j < nb and not b[j].isdigit()):
+            ca = _deb_char_order(a[i]) if i < na else 0
+            cb = _deb_char_order(b[j]) if j < nb else 0
+            if ca != cb:
+                return -1 if ca < cb else 1
+            i += 1
+            j += 1
+        while i < na and a[i] == "0":
+            i += 1
+        while j < nb and b[j] == "0":
+            j += 1
+        si, sj = i, j
+        while i < na and a[i].isdigit():
+            i += 1
+        while j < nb and b[j].isdigit():
+            j += 1
+        da, db = a[si:i], b[sj:j]
+        if len(da) != len(db):
+            return -1 if len(da) < len(db) else 1
+        if da != db:
+            return -1 if da < db else 1
+    return 0
+
+
+@functools.lru_cache(maxsize=None)
+def cmp_versions(a: str, b: str) -> int:
+    ea, ua, ra = _split_version(a)
+    eb, ub, rb = _split_version(b)
+    if ea != eb:
+        return -1 if ea < eb else 1
+    c = _cmp_deb_part(ua, ub)
+    if c:
+        return c
+    return _cmp_deb_part(ra, rb)
+
+
+@functools.lru_cache(maxsize=None)
 def version_ok(have: str, op: str, want: str) -> bool:
     if not op:
         return True
     if not have:
         return False
-    res = subprocess.run(
-        ["dpkg", "--compare-versions", have, op, want],
-        capture_output=True, text=True,
-    )
-    return res.returncode == 0
+    c = cmp_versions(have, want)
+    if op == "=":
+        return c == 0
+    if op in (">>", ">"):
+        return c > 0
+    if op in ("<<", "<"):
+        return c < 0
+    if op == ">=":
+        return c >= 0
+    if op == "<=":
+        return c <= 0
+    return False
 
 
 # --------------------------------------------------------------------------
@@ -144,12 +244,10 @@ class Package:
     def __init__(self, path: str):
         self.path = path
         self.file = os.path.basename(path)
-        self.name = dpkg_deb_field(path, "Package")
-        self.version = dpkg_deb_field(path, "Version")
-        self.arch = dpkg_deb_field(path, "Architecture")
-        self.depends = parse_dep_groups(dpkg_deb_field(path, "Pre-Depends") + "," + dpkg_deb_field(path, "Depends"))
+        self.name, self.version, self.arch, pre_deps, deps, provides = dpkg_deb_meta(path)
+        self.depends = parse_dep_groups(pre_deps + "," + deps)
         self.provides: list[tuple[str, str]] = []
-        for prov in dpkg_deb_field(path, "Provides").split(","):
+        for prov in provides.split(","):
             prov = prov.strip()
             if not prov:
                 continue
@@ -165,7 +263,10 @@ def load_vendor() -> list[Package]:
     paths = sorted(glob.glob(VENDOR_DEB_GLOB))
     if not paths:
         paths = sorted(glob.glob(os.path.join(REPO_ROOT, "*.deb")))
-    return [Package(p) for p in paths]
+    if len(paths) <= 4:
+        return [Package(p) for p in paths]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(Package, paths))
 
 
 # --------------------------------------------------------------------------
@@ -335,17 +436,27 @@ def audit(packages: list[Package]) -> dict:
     }
 
 
+def _sha256_file(path: str) -> str:
+    with open(path, "rb") as fh:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+        h = hashlib.sha256()
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+        return h.hexdigest()
+
+
 def detect_duplicate_files(packages: list[Package]) -> list[dict]:
     """Byte-identical .deb files (e.g. 'foo.deb' and 'foo (1).deb')."""
-    import hashlib
+    if len(packages) <= 4:
+        hashes = [_sha256_file(pkg.path) for pkg in packages]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            hashes = list(pool.map(_sha256_file, (pkg.path for pkg in packages)))
 
     by_hash: dict[str, list[str]] = {}
-    for pkg in packages:
-        h = hashlib.sha256()
-        with open(pkg.path, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                h.update(chunk)
-        by_hash.setdefault(h.hexdigest(), []).append(pkg.file)
+    for pkg, digest in zip(packages, hashes):
+        by_hash.setdefault(digest, []).append(pkg.file)
     return [
         {"sha256": h, "files": files}
         for h, files in by_hash.items()
@@ -428,8 +539,7 @@ def main() -> int:
     if args.order:
         for name in result["install_order"]:
             print(name)
-        return 0
-    if args.json:
+    elif args.json:
         print(json.dumps(result, indent=2))
     else:
         print(human_report(result))

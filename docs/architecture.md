@@ -94,19 +94,20 @@ and get a user-local install (dpkg aside).
 pre-flight information at all: it will happily unpack 441 packages, fail to
 configure 13 of them, and leave you reading `/var/log/dpkg.log` to find out why
 builds fail later. `tools/vendor-audit.py` answers the same questions locally in
-300 ms, understands `Provides`, version operators, architecture qualifiers and
+~1.5 s, understands `Provides`, version operators, architecture qualifiers and
 alternatives (`a | b`), and prints the fix instead of an error code.
 
 ## Verify flow
 
 ```
-verify.sh (22 checks, --only / --json / --keep / --list)
+verify.sh (23 checks, --only / --json / --keep / --list)
  ├─ c          → examples/c/hello.c                 → compile + run
  ├─ cpp        → examples/cpp/hello.cpp             → compile + run
  ├─ cmake      → examples/cmake                     → configure, build, ctest
  ├─ python3    → examples/python/hello.py           → run
  ├─ node       → examples/node/hello.mjs            → run
  ├─ x11        → examples/x11/window.c              → Xvfb + screenshot + colour check
+ ├─ gtk        → examples/gtk/hello_gtk.c           → GTK3 + Cairo + Pango + WebKitGTK check + screenshot
  ├─ pdfium     → examples/pdfium/pdf_pages.c        → open a generated PDF
  ├─ rust       → examples/rust/hello.rs             → PASS or SKIP (E0463 = no libstd)
  ├─ cargo      → cargo --version                    → PASS or SKIP
@@ -147,8 +148,8 @@ works without noise.
   "build_dir": "/tmp/arena-build",
   "log": "/tmp/arena-build/verify.log",
   "summary": {
-    "total": 22,
-    "passed": 22,
+    "total": 23,
+    "passed": 23,
     "failed": 0,
     "skipped": 0
   },

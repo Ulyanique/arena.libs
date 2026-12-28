@@ -115,7 +115,7 @@ jobs:
       - name: vendored set audit (strict closure check)
         run: |
           scripts/audit-deps.sh --require-all --order >/dev/null
-          scripts/audit-deps.sh --summary
+          scripts/audit-deps.sh --require-all --summary
 
       - name: verify (build + run every smoke test, JSON schema check)
         run: |
@@ -124,7 +124,7 @@ jobs:
           d = json.load(sys.stdin)
           assert d["schema_version"] == 1
           assert isinstance(d["ok"], bool) and d["ok"]
-          assert d["summary"]["total"] == len(d["checks"]) == 22
+          assert d["summary"]["total"] == len(d["checks"]) == 23
           print("verify --json:", d["summary"])
           PY
 
@@ -136,7 +136,7 @@ jobs:
           import json, sys
           d = json.load(sys.stdin)
           assert d["schema_version"] == 1
-          assert d["ok"] and d["summary"]["total"] == len(d["checks"]) == 22
+          assert d["ok"] and d["summary"]["total"] == len(d["checks"]) == 23
           print("verify (post-online):", d["summary"])
           PY
 

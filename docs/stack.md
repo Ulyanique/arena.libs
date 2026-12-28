@@ -77,7 +77,7 @@ sudo scripts/install-pytools.sh --profile all            # ninja, meson, pytest,
 sudo scripts/install-crates.sh /path/to/project --from-arena   # offline cargo deps
 
 scripts/doctor.sh        # what can this VM do now?
-scripts/verify.sh        # 22 checks: build + run + render + debug + reverse + screenshot
+scripts/verify.sh        # 23 checks: build + run + render + gtk + debug + reverse + screenshot
 ```
 
 That covers C, C++, CMake, Rust, Go, Python, Node/TypeScript, Bun, Deno, Zig,

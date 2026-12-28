@@ -210,6 +210,19 @@ else
     chip OpenGL "-" "MISSING:$gl_missing"; CAP[opengl]=no
 fi
 
+if lib_present libgtk-3.so.0 && have pkg-config && pkg-config --exists gtk+-3.0 2>/dev/null; then
+    chip "GTK3 dev" "$(pkg-config --modversion gtk+-3.0)" "ok (Cairo + Pango)"; CAP[gtk]=ok
+elif lib_present libgtk-3.so.0; then
+    chip "GTK3 runtime" "present" "partial (libgtk-3-dev missing)"; CAP[gtk]=partial
+else
+    chip "GTK3 dev" "-" "MISSING (libgtk-3-dev)"; CAP[gtk]=no
+fi
+if have pkg-config && pkg-config --exists webkit2gtk-4.1 libsoup-3.0 2>/dev/null; then
+    chip "WebKitGTK 4.1" "$(pkg-config --modversion webkit2gtk-4.1) (libsoup $(pkg-config --modversion libsoup-3.0))" "ok"
+else
+    chip "WebKitGTK 4.1" "-" "MISSING (libwebkit2gtk-4.1-dev)"
+fi
+
 # --- debug / test -----------------------------------------------------------
 head1 "Debugging and testing"
 for t in gdb lldb strace ltrace valgrind perf addr2line readelf objdump ldd file \
@@ -302,6 +315,7 @@ verdict "run Python"          "$(have python3 && echo ok || echo no)"
 verdict "run Node.js"         "$(have node && echo ok || echo no)"
 verdict "virtual X display"   "${CAP[display]:-no}" "$([ "${CAP[display]:-no}" = partial ] && echo '2D only')"
 verdict "OpenGL rendering"    "${CAP[opengl]:-no}"  "$([ "${CAP[opengl]:-no}" = no ] && echo 'install the GL/mesa .deb set')"
+verdict "GTK3 / WebKitGTK"    "${CAP[gtk]:-no}"     "$([ "${CAP[gtk]:-no}" != ok ] && echo 'scripts/install-debs.sh')"
 verdict "web visual checks"   "${CAP[browser]:-no}" "$([ "${CAP[browser]:-no}" != ok ] && echo 'scripts/install-browser.sh')"
 verdict "screenshots"         "${CAP[screenshots]:-no}"
 verdict "debug with gdb"      "${CAP[debugger]:-no}" "$([ "${CAP[debugger]:-no}" = no ] && echo 'fetch_deps.py debs --profile debug')"
@@ -323,7 +337,7 @@ print(json.dumps({
     "capabilities": {"build_c": "${CAP[build_c]:-no}", "build_cpp": "${CAP[build_cpp]:-no}",
                      "build_cmake": "${CAP[build_cmake]:-no}", "build_java": "${CAP[build_java]:-no}",
                      "build_rust": "${CAP[build_rust]:-no}", "opengl": "${CAP[opengl]:-no}",
-                     "browser": "${CAP[browser]:-no}", "display": "${CAP[display]:-no}",
+                     "gtk": "${CAP[gtk]:-no}", "browser": "${CAP[browser]:-no}", "display": "${CAP[display]:-no}",
                      "screenshots": "${CAP[screenshots]:-no}", "debugger": "${CAP[debugger]:-no}",
                      "ghidra": "${CAP[ghidra]:-no}", "pyghidra": "${CAP[pyghidra]:-no}"},
 }, indent=2))

@@ -7,14 +7,14 @@
 ```console
 $ sudo ./scripts/bootstrap.sh      # поставить всё, что есть в vendor/ (или --online вместе с PyPI+npm)
 $ ./scripts/doctor.sh              # что эта VM умеет прямо сейчас
-$ ./scripts/verify.sh              # собрать и запустить все smoke-тесты (22 проверки)
+$ ./scripts/verify.sh              # собрать и запустить все smoke-тесты (23 проверки)
 ```
 
 Одна команда для всего, что VM может скачать дополнительно (PyPI + npm) — либо `sudo ./scripts/bootstrap.sh --online` / `sudo make setup`:
 
 ```console
 $ sudo scripts/provision-online.sh   # Rust, Go, bun/deno/tsc, Chromium, zig, pytest
-$ scripts/verify.sh                  # 22 проверки: сборка, запуск, рендер, отладка, реверс, скриншот
+$ scripts/verify.sh                  # 23 проверки: сборка, запуск, рендер, gtk, отладка, реверс, скриншот
 $ scripts/resources.sh               # 2 vCPU / 3.9 ГБ / 9.2+ ГБ свободно / без GPU
 ```
 
@@ -86,7 +86,7 @@ PASS c    PASS cpp     PASS cmake  PASS python  PASS node    PASS x11
 PASS pdfium PASS rust  PASS cargo  PASS crates  PASS gl      PASS go
 PASS java PASS bun     PASS deno   PASS nodetools PASS browser PASS zig
 PASS debug PASS ghidra PASS display
-22 passed, 0 failed, 0 skipped
+23 passed, 0 failed, 0 skipped
 ```
 
 Нативный GUI на Xvfb (X11 + OpenGL 4.5 llvmpipe) и веб-страница, отрендеренная
