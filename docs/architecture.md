@@ -181,4 +181,5 @@ works without noise.
 - `scripts/resources.sh --json` → CPU, memory, disk, `/dev/shm`, GPU, virtualization, privileges/ulimits.
 - `scripts/audit-deps.sh --json` → `vendor_total`, `selected`, `installable[]`, `blocked[]`, `missing_names[]`, `version_drift{}`, `install_order[]`.
 - `scripts/browser.sh check ... --json` → `{"command": "check", "ok": bool, "errors": [...], "out": "...", "bytes": int, "ms": int}`.
+- `scripts/screenshot.sh ... --compare-with base.png --json` → `{"ok": bool, "diff_pixels": int, "total_pixels": int, "diff_pct": float, "threshold_pct": float, "rmse": float}`.
 

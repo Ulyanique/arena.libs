@@ -72,10 +72,14 @@ test_installer_dry_runs() {
 }
 check "installer dry-runs and --list entrypoints" test_installer_dry_runs
 
-# 4. display.sh rejects invalid sizes cleanly and status/help work without Xvfb running
+# 4. display.sh rejects invalid sizes/dpi cleanly and status/help work without Xvfb running
 test_display_cli() {
-    "$REPO_ROOT/scripts/display.sh" --help >/dev/null
+    "$REPO_ROOT/scripts/display.sh" --help >/dev/null || return 1
+    "$REPO_ROOT/scripts/run-in-display.sh" --help >/dev/null || return 1
     if "$REPO_ROOT/scripts/display.sh" start --size "bad-size" >/dev/null 2>&1; then
+        return 1
+    fi
+    if "$REPO_ROOT/scripts/display.sh" start --dpi "abc" >/dev/null 2>&1; then
         return 1
     fi
     env ARENA_STATE_DIR="$WORK/state" "$REPO_ROOT/scripts/display.sh" status >/dev/null 2>&1 || true
@@ -136,6 +140,25 @@ assert res["vendor_total"] == 1
 PY
 }
 check "vendor-audit.py version & dependency clause parser" test_vendor_audit_logic
+
+# 7. screenshot.sh --compare-with visual diff scoring + JSON output
+test_screenshot_compare() {
+    command -v convert >/dev/null 2>&1 && command -v compare >/dev/null 2>&1 || return 0
+    local a="$WORK/shot_a.png" b="$WORK/shot_b.png" c="$WORK/shot_c.png" diffp="$WORK/shot_diff.png"
+    convert -size 100x100 xc:navy "$a"
+    convert -size 100x100 xc:navy "$b"
+    convert -size 100x100 xc:navy -fill red -draw "rectangle 0,0 19,19" "$c"
+
+    "$REPO_ROOT/scripts/screenshot.sh" --in "$a" --compare-with "$b" --threshold 0 --json \
+        | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] and d["diff_pct"] == 0.0 and d["diff_pixels"] == 0' || return 1
+
+    local rc=0 json_diff
+    json_diff="$("$REPO_ROOT/scripts/screenshot.sh" --in "$c" --compare-with "$b" --threshold 1.0 --diff-out "$diffp" --json)" || rc=$?
+    [ "$rc" -eq 1 ] || return 1
+    [ -s "$diffp" ] || return 1
+    printf '%s' "$json_diff" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert (not d["ok"]) and d["diff_pixels"] == 400 and abs(d["diff_pct"] - 4.0) < 0.01'
+}
+check "screenshot.sh --compare-with diff & threshold scoring" test_screenshot_compare
 
 head1 "Script self-tests summary"
 printf '  %d passed, %d failed\n' "$PASS" "$FAIL"

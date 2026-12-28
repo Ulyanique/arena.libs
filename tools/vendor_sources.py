@@ -129,6 +129,8 @@ def main(argv=None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true",
                         help="report files without provenance, change nothing")
+    parser.add_argument("--strict-urls", action="store_true",
+                        help="exit 1 if any provenance entry has an empty url")
     parser.add_argument("--prune", action="store_true",
                         help="drop entries whose files are no longer in vendor/")
     args = parser.parse_args(argv)
@@ -181,12 +183,21 @@ def main(argv=None) -> int:
         for name in missing:
             print(f"  - {name}", file=sys.stderr)
 
+    empty_urls = [k for k, v in data.items() if not v.get("url")]
+
     if args.check:
         if added or missing:
             print(f"{len(added)} file(s) without provenance, {len(missing)} unknown",
                   file=sys.stderr)
             return 1
-        print(f"{len(data)} entries, all files accounted for")
+        if empty_urls and args.strict_urls:
+            print(f"{len(empty_urls)} entr{'y has' if len(empty_urls) == 1 else 'ies have'} empty url "
+                  f"(refresh on Windows: py -3 tools\\\\fetch\\\\fetch_deps.py debs "
+                  f"--profile default --profile cpp-gui --profile tauri --mirror snapshot)",
+                  file=sys.stderr)
+            return 1
+        suffix = f" ({len(empty_urls)} without upstream url)" if empty_urls else ""
+        print(f"{len(data)} entries, all files accounted for{suffix}")
         return 0
 
     SOURCES_JSON.parent.mkdir(parents=True, exist_ok=True)
@@ -195,6 +206,8 @@ def main(argv=None) -> int:
     extra = f", {pruned} pruned" if pruned else ""
     print(f"{len(added)} entr{'y' if len(added) == 1 else 'ies'} added{extra}, "
           f"{len(data)} total -> {SOURCES_JSON.relative_to(REPO_ROOT)}")
+    if empty_urls and args.strict_urls:
+        return 1
     return 0 if not missing else 1
 
 

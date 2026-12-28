@@ -2,7 +2,7 @@
 # Manage a long-lived virtual X display (Xvfb) for GUI builds, tests and
 # screenshot capture.
 #
-#   scripts/display.sh start [--size WxHxD] [--display :N] [--gl-stub auto|on|off]
+#   scripts/display.sh start [--size WxHxD] [--dpi N] [--display :N] [--gl-stub auto|on|off]
 #                             [--xvfb auto|system|static-glx|static-noglx]
 #   scripts/display.sh status
 #   scripts/display.sh stop [--display :N] [--all]
@@ -14,6 +14,7 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 SIZE="1280x800x24"
+DPI=""
 DISP=""
 GL_STUB="auto"
 XVFB_MODE="${XVFB_MODE:-auto}"
@@ -22,6 +23,7 @@ ACTION="${1:-status}"; shift || true
 while [ $# -gt 0 ]; do
     case "$1" in
         --size)    SIZE="$2"; shift 2 ;;
+        --dpi)     DPI="$2"; shift 2 ;;
         --display) DISP="$2"; shift 2 ;;
         --gl-stub) GL_STUB="$2"; shift 2 ;;
         --xvfb)    XVFB_MODE="$2"; shift 2 ;;
@@ -29,6 +31,10 @@ while [ $# -gt 0 ]; do
         *) die "unknown argument: $1" ;;
     esac
 done
+
+if [ -n "$DPI" ]; then
+    [[ "$DPI" =~ ^[1-9][0-9]*$ ]] || die "invalid --dpi value '$DPI' (expected positive integer, e.g. 96)"
+fi
 
 mkdir_state
 pidfile() { echo "$ARENA_STATE_DIR/display${1#:}.pid"; }
@@ -121,13 +127,17 @@ start_display() {
         [ -f "$authfile" ] && xauth_args=(-auth "$authfile")
     fi
 
+    local dpi_args=()
+    [ -n "$DPI" ] && dpi_args=(-dpi "$DPI")
+
     local log; log="$(logfile "$DISP")"
-    info "starting $server on $DISP ($SIZE)"
+    info "starting $server on $DISP ($SIZE${DPI:+, ${DPI} dpi})"
     env "${extra_env[@]}" "$server" "$DISP" \
         -screen 0 "$SIZE" \
+        "${dpi_args[@]+"${dpi_args[@]}"}" \
         -nolisten tcp \
         -ac \
-        "${xauth_args[@]}" \
+        "${xauth_args[@]+"${xauth_args[@]}"}" \
         >"$log" 2>&1 &
     local pid=$!
     echo "$pid" > "$(pidfile "$DISP")"

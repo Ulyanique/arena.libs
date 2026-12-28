@@ -13,8 +13,9 @@ eval "$(./scripts/display.sh env)"             # export DISPLAY=:99
 ./scripts/screenshot.sh /tmp/shot.png --delay 2
 ./scripts/display.sh stop --all
 
-# one-shot, includes teardown and screenshot:
-./scripts/run-in-display.sh --screenshot /tmp/app.png -- ./my-app --selftest
+# one-shot, includes teardown and screenshot (captured while GUI is running):
+./scripts/run-in-display.sh --screenshot /tmp/app.png --while-running -- ./my-app
+./scripts/screenshot.sh --in /tmp/app.png --compare-with /tmp/baseline.png --diff-out /tmp/diff.png --json
 ```
 
 ## What is actually running
@@ -106,10 +107,10 @@ Mesa `.deb` set when you need real GL.
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | App starts, screenshot is black/empty | window drawn before the first `Expose` | draw after `Expose` (`ev.xexpose.count == 0`), see `examples/x11/window.c` |
-| Screenshot taken too early | capture happens before the UI settles | `--delay N` in `screenshot.sh`, or sleep before the shot in `run-in-display.sh` |
+| Screenshot taken too early | capture happens before the UI settles | `--delay N` in `screenshot.sh`, or `--while-running --shot-delay N` in `run-in-display.sh` |
 | App exits immediately | no window manager: nothing keeps the loop alive | keep the app in the foreground; use `--timeout` so a hung app still dies |
-| GTK/Qt/Tk app fails to configure | **no toolkit libs are vendored at all** | see [languages.md](languages.md); only raw Xlib/Xaw works today |
-| Text is huge/tiny | Xvfb DPI defaults to 100 | `-dpi` is not exposed yet; set `Xft.dpi` in a resources file |
+| GTK/Qt/Tk app fails to configure | GTK3 / WebKitGTK 4.1 / Cairo / Pango are vendored (`examples/gtk/hello_gtk.c`); Qt/Tk are not | use GTK3/WebKitGTK, or fetch `python-ext`/Qt via `fetch_deps.py` |
+| Text is huge/tiny | Xvfb DPI defaults to 100 | pass `--dpi 96` (or `144`) to `display.sh start` / `run-in-display.sh` |
 | "cannot open display" | `DISPLAY` not inherited in a non-login shell | `eval "$(./scripts/display.sh env)"` |
 | Two jobs fight over `:99` | fixed display number | let `display.sh` choose, or pass distinct `--display` |
 | Colours are wrong in the screenshot | 8-bit `Gray` PNG from an empty root window | check `identify out.png` — `Gray 2c` means nothing was drawn |

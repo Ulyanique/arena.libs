@@ -123,13 +123,10 @@ check + a `doctor.sh` line.
 
 ### 7. Make the display layer production-grade
 
-- `--dpi` and font path plumbing (`fontconfig` config written by `display.sh`).
-- Optional tiny window manager so multi-window apps behave (needs `twm`/`fluxbox`).
-- `xdotool` for synthetic clicks/typing → real UI interaction tests.
-- `x11vnc` + a small web viewer for live inspection from the Arena preview.
-- Video capture (`ffmpeg -f x11grab`) for "prove the animation ran" checks.
-- A `screenshot --compare-with baseline.png` mode returning a diff score, so
-  visual regressions are testable rather than eyeballed.
+- ✅ `--dpi` support in `scripts/display.sh` and `scripts/run-in-display.sh` (`-dpi N` passed to `Xvfb`).
+- ✅ `scripts/screenshot.sh --compare-with baseline.png [--diff-out diff.png] [--threshold pct] [--json]` (also works offline with `--in current.png`) for automated GUI visual diff scoring.
+- ✅ `scripts/run-in-display.sh --while-running` to capture screenshots while short-lived GUI windows are mapped.
+- `xdotool` and `x11vnc` are vendored; remaining nice-to-haves: an optional minimal window manager (`fluxbox`/`matchbox-window-manager`) for multi-window focus/resizing and `ffmpeg -f x11grab` video capture.
 
 ### 8. Self-tests for the scripts ✅ done
 
